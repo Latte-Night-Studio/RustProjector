@@ -100,7 +100,12 @@ Section "Основна програма (обов'язково)" SEC_MAIN
   Delete "$SMPROGRAMS\SoftProjector\SoftProjector.lnk"
   Delete "$SMPROGRAMS\SoftProjector\Видалити SoftProjector.lnk"
   RMDir "$SMPROGRAMS\SoftProjector"
-  Delete "$DESKTOP\SoftProjector.lnk"
+  ${If} ${FileExists} "$DESKTOP\SoftProjector.lnk"
+    ${IfNot} ${FileExists} "$DESKTOP\RustProjector.lnk"
+      CreateShortCut "$DESKTOP\RustProjector.lnk" "$INSTDIR\rustprojector.exe" "" "$INSTDIR\rustprojector.exe" 0
+    ${EndIf}
+    Delete "$DESKTOP\SoftProjector.lnk"
+  ${EndIf}
 
   File "/oname=rustprojector.exe" "${SOURCE_EXE}"
   File "${PROJECT_ROOT}\LICENSE"
