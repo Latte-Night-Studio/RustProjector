@@ -1,14 +1,14 @@
 # Package the portable Windows build and its SHA-256 checksum.
 #
-# The resulting zip contains softprojector.exe, README.md and LICENSE at the
-# archive root.  The built-in updater looks for softprojector.exe in the zip,
+# The resulting zip contains rustprojector.exe, README.md and LICENSE at the
+# archive root.  The built-in updater looks for rustprojector.exe in the zip,
 # so keep that layout when changing this script.
 #
 # Example:
-#   .\scripts\package-release.ps1 -Version 0.2.0
+#   .\scripts\package-release.ps1 -Version 0.3.0
 
 param(
-    [string]$Version = "0.2.0",
+    [string]$Version = "0.3.0",
     [string]$SourceExe = "",
     [string]$OutputDir = ""
 )
@@ -17,7 +17,7 @@ $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $SourceExe) {
-    $SourceExe = Join-Path $root "target\release\softprojector.exe"
+    $SourceExe = Join-Path $root "target\release\rustprojector.exe"
 }
 if (-not (Test-Path -LiteralPath $SourceExe)) {
     throw "Release executable not found: $SourceExe. Run 'cargo build --release' first."
@@ -39,6 +39,10 @@ if (Test-Path -LiteralPath $staging) {
 }
 New-Item -ItemType Directory -Path $staging | Out-Null
 
+Copy-Item -LiteralPath $SourceExe -Destination (Join-Path $staging "rustprojector.exe")
+# Auto-updates started by 0.2.x look for softprojector.exe inside the archive.
+# Ship the same executable under the old name so those installations can
+# update; the new build renames itself on first launch.
 Copy-Item -LiteralPath $SourceExe -Destination (Join-Path $staging "softprojector.exe")
 Copy-Item -LiteralPath (Join-Path $root "README.md") -Destination $staging
 Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination $staging

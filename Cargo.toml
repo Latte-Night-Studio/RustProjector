@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/sp-core", "crates/softprojector"]
+members = ["crates/rp-core", "crates/rustprojector"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-authors = ["SoftProjector contributors", "Rust port contributors"]
+authors = ["RustProjector contributors"]
 
 [profile.release]
 lto = "thin"

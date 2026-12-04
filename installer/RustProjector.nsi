@@ -1,4 +1,4 @@
-﻿; SoftProjector per-user installer.
+﻿; RustProjector per-user installer.
 ;
 ; IMPORTANT: keep this file encoded as UTF-8 with a BOM.  NSIS 3.x only
 ; treats the script as UTF-8 when the BOM is present; otherwise Ukrainian
@@ -10,7 +10,7 @@
 ; rights.
 ;
 ; Build with installer\build-installer.ps1 or directly:
-;   makensis /DAPP_VERSION=0.2.0 /DSOURCE_EXE=...\softprojector.exe RustProjector.nsi
+;   makensis /DAPP_VERSION=0.3.0 /DSOURCE_EXE=...\rustprojector.exe RustProjector.nsi
 
 Unicode true
 ManifestDPIAware true
@@ -21,10 +21,10 @@ ManifestSupportedOS all
 !include "LogicLib.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.2.0"
+  !define APP_VERSION "0.3.0"
 !endif
 !ifndef SOURCE_EXE
-  !define SOURCE_EXE "..\target\release\softprojector.exe"
+  !define SOURCE_EXE "..\target\release\rustprojector.exe"
 !endif
 !ifndef PROJECT_ROOT
   !define PROJECT_ROOT ".."
@@ -33,12 +33,14 @@ ManifestSupportedOS all
   !define OUTPUT_EXE "RustProjector-v${APP_VERSION}-windows-x64-setup.exe"
 !endif
 
-!define APP_NAME "SoftProjector"
+!define APP_NAME "RustProjector"
 !define APP_PUBLISHER "Latte-Night-Studio"
 !define APP_URL "https://github.com/Latte-Night-Studio/RustProjector"
 !define APP_RELEASES "https://github.com/Latte-Night-Studio/RustProjector/releases/latest"
-!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SoftProjector"
-!define SETTINGS_KEY "Software\SoftProjector"
+!define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\RustProjector"
+!define SETTINGS_KEY "Software\RustProjector"
+!define LEGACY_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\SoftProjector"
+!define LEGACY_SETTINGS_KEY "Software\SoftProjector"
 
 Name "${APP_NAME}"
 BrandingText "${APP_NAME} ${APP_VERSION}"
@@ -60,13 +62,13 @@ VIAddVersionKey /LANG=1058 "LegalCopyright" "GPL-3.0-or-later"
 VIAddVersionKey /LANG=1058 "OriginalFilename" "RustProjector-v${APP_VERSION}-windows-x64-setup.exe"
 
 !define MUI_ABORTWARNING
-!define MUI_ICON "${NSISDIR}\Contrib\Graphics\Icons\modern-install.ico"
-!define MUI_UNICON "${NSISDIR}\Contrib\Graphics\Icons\modern-uninstall.ico"
+!define MUI_ICON "${PROJECT_ROOT}\assets\RustProjector.ico"
+!define MUI_UNICON "${PROJECT_ROOT}\assets\RustProjector.ico"
 
 !define MUI_WELCOMEPAGE_TITLE "Встановлення ${APP_NAME}"
 !define MUI_WELCOMEPAGE_TEXT "Ця програма встановить ${APP_NAME} ${APP_VERSION} — церковну програму проєкції з українським інтерфейсом.$\r$\n$\r$\nПрограма встановиться для поточного користувача, тому права адміністратора не потрібні. Якщо ${APP_NAME} зараз запущено, його буде закрито.$\r$\n$\r$\nНатисніть «Далі», щоб продовжити."
 
-!define MUI_FINISHPAGE_RUN "$INSTDIR\softprojector.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\rustprojector.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Запустити ${APP_NAME}"
 !define MUI_FINISHPAGE_LINK "Сторінка проєкту на GitHub"
 !define MUI_FINISHPAGE_LINK_LOCATION "${APP_URL}"
@@ -89,10 +91,18 @@ Section "Основна програма (обов'язково)" SEC_MAIN
   SetShellVarContext current
 
   ; Close a running copy so the executable can be replaced.
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /IM rustprojector.exe /F'
   nsExec::Exec '"$SYSDIR\taskkill.exe" /IM softprojector.exe /F'
   Sleep 600
 
-  File "/oname=softprojector.exe" "${SOURCE_EXE}"
+  ; Remove leftovers from the pre-0.3 installation.
+  Delete "$INSTDIR\softprojector.exe"
+  Delete "$SMPROGRAMS\SoftProjector\SoftProjector.lnk"
+  Delete "$SMPROGRAMS\SoftProjector\Видалити SoftProjector.lnk"
+  RMDir "$SMPROGRAMS\SoftProjector"
+  Delete "$DESKTOP\SoftProjector.lnk"
+
+  File "/oname=rustprojector.exe" "${SOURCE_EXE}"
   File "${PROJECT_ROOT}\LICENSE"
   File "${PROJECT_ROOT}\README.md"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -101,7 +111,7 @@ Section "Основна програма (обов'язково)" SEC_MAIN
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "${APP_PUBLISHER}"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\softprojector.exe,0"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\rustprojector.exe,0"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
@@ -112,18 +122,21 @@ Section "Основна програма (обов'язково)" SEC_MAIN
 
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0
+
+  DeleteRegKey HKCU "${LEGACY_UNINSTALL_KEY}"
+  DeleteRegKey HKCU "${LEGACY_SETTINGS_KEY}"
 SectionEnd
 
 Section "Ярлик у меню «Пуск»" SEC_STARTMENU
   SetShellVarContext current
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
-  CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\softprojector.exe" "" "$INSTDIR\softprojector.exe" 0
+  CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\rustprojector.exe" "" "$INSTDIR\rustprojector.exe" 0
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\Видалити ${APP_NAME}.lnk" "$INSTDIR\uninstall.exe"
 SectionEnd
 
 Section /o "Ярлик на робочому столі" SEC_DESKTOP
   SetShellVarContext current
-  CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\softprojector.exe" "" "$INSTDIR\softprojector.exe" 0
+  CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\rustprojector.exe" "" "$INSTDIR\rustprojector.exe" 0
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
@@ -135,6 +148,9 @@ SectionEnd
 Function .onInit
   ; Detect a previous installation and offer to use its directory.
   ReadRegStr $0 HKCU "${SETTINGS_KEY}" "InstallDir"
+  ${If} $0 == ""
+    ReadRegStr $0 HKCU "${LEGACY_SETTINGS_KEY}" "InstallDir"
+  ${EndIf}
   ${If} $0 != ""
     StrCpy $INSTDIR $0
   ${EndIf}
@@ -143,9 +159,11 @@ FunctionEnd
 Section "Uninstall"
   SetShellVarContext current
 
+  nsExec::Exec '"$SYSDIR\taskkill.exe" /IM rustprojector.exe /F'
   nsExec::Exec '"$SYSDIR\taskkill.exe" /IM softprojector.exe /F'
   Sleep 600
 
+  Delete "$INSTDIR\rustprojector.exe"
   Delete "$INSTDIR\softprojector.exe"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\README.md"
@@ -158,10 +176,16 @@ Section "Uninstall"
 
   ; The database normally lives next to the executable.  Keep it by default
   ; so that songs, themes and schedules survive a reinstall.
-  ${If} ${FileExists} "$INSTDIR\spData.sqlite"
+  ${If} ${FileExists} "$INSTDIR\rustprojector.rpdb"
+  ${OrIf} ${FileExists} "$INSTDIR\spData.sqlite"
     MessageBox MB_YESNO|MB_ICONQUESTION \
-      "Видалити також базу даних spData.sqlite?$\r$\n$\r$\nУ ній зберігаються пісні, теми, біблійні версії та розклади. Якщо ви не впевнені, виберіть «Ні» — файл залишиться в теці встановлення." \
+      "Видалити також базу даних?$\r$\n$\r$\nУ ній зберігаються пісні, теми, біблійні версії та розклади. Якщо ви не впевнені, виберіть «Ні» — файли залишаться в теці встановлення." \
       /SD IDNO IDNO keep_data
+    Delete "$INSTDIR\rustprojector.rpdb"
+    Delete "$INSTDIR\rustprojector.rpdb-journal"
+    Delete "$INSTDIR\rustprojector.rpdb-wal"
+    Delete "$INSTDIR\rustprojector.rpdb-shm"
+    Delete "$INSTDIR\rustprojector-legacy-backup.sqlite"
     Delete "$INSTDIR\spData.sqlite"
     Delete "$INSTDIR\spData.sqlite-journal"
     Delete "$INSTDIR\spData.sqlite-wal"
@@ -173,4 +197,6 @@ Section "Uninstall"
 
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   DeleteRegKey HKCU "${SETTINGS_KEY}"
+  DeleteRegKey HKCU "${LEGACY_UNINSTALL_KEY}"
+  DeleteRegKey HKCU "${LEGACY_SETTINGS_KEY}"
 SectionEnd
