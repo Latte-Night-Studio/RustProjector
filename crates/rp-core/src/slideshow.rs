@@ -142,6 +142,19 @@ impl SlideShow {
         self.save(db)
     }
 
+    /// Save only the slideshow title and description, without rewriting all
+    /// slide images. Used while the user edits metadata in the UI.
+    pub fn save_info(&self, db: &Database) -> Result<()> {
+        if self.id <= 0 {
+            return Ok(());
+        }
+        db.conn().execute(
+            "UPDATE SlideShows SET name = ?1, info = ?2 WHERE id = ?3",
+            params![self.name, self.info, self.id],
+        )?;
+        Ok(())
+    }
+
     pub fn save(&mut self, db: &Database) -> Result<()> {
         let conn = db.conn();
         if self.id <= 0 {

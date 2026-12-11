@@ -10,7 +10,7 @@
 ; rights.
 ;
 ; Build with installer\build-installer.ps1 or directly:
-;   makensis /DAPP_VERSION=0.3.0 /DSOURCE_EXE=...\rustprojector.exe RustProjector.nsi
+;   makensis /DAPP_VERSION=0.4.0 /DSOURCE_EXE=...\rustprojector.exe RustProjector.nsi
 
 Unicode true
 ManifestDPIAware true
@@ -21,7 +21,7 @@ ManifestSupportedOS all
 !include "LogicLib.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.3.0"
+  !define APP_VERSION "0.4.0"
 !endif
 !ifndef SOURCE_EXE
   !define SOURCE_EXE "..\target\release\rustprojector.exe"

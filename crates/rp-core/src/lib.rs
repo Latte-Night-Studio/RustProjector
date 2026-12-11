@@ -40,7 +40,10 @@ pub use settings::{
     BibleVersionSettings, DisplayControlsSettings, GeneralSettings, Settings, SlideShowSettings,
 };
 pub use slideshow::{SlideShow, SlideShowInfo, SlideShowItem};
-pub use song::{category_name_uk, Song, Songbook, Stanza, CATEGORIES, CATEGORIES_UK};
+pub use song::{
+    category_name_uk, song_blocks, song_blocks_to_text, stanza_marker, Song, SongBlock, Songbook,
+    Stanza, StanzaKind, CATEGORIES, CATEGORIES_UK,
+};
 pub use theme::{AnnounceSettings, BibleSettings, PassiveSettings, SongSettings, Theme, ThemeInfo};
 
 /// The database schema version understood by RustProjector.

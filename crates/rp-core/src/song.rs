@@ -197,6 +197,213 @@ pub fn is_stanza_title(s: &str) -> bool {
         || is_stanza_slide_title(s)
 }
 
+/// The kind of a stanza block in the song editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StanzaKind {
+    Verse,
+    Chorus,
+    Slide,
+    /// The original `&Verse` marker: verse followed by the current chorus.
+    VerseWithChorus,
+    /// The original `&Chorus` marker: chorus placed after a verse.
+    ChorusWithVerse,
+}
+
+impl StanzaKind {
+    /// Ukrainian name used by the block editor.
+    pub fn label_uk(self) -> &'static str {
+        match self {
+            Self::Verse => "Куплет",
+            Self::Chorus => "Приспів",
+            Self::Slide => "Слайд",
+            Self::VerseWithChorus => "Куплет + приспів",
+            Self::ChorusWithVerse => "Приспів після куплету",
+        }
+    }
+
+    /// Default marker written to the legacy-compatible song text.
+    pub fn default_marker(self) -> &'static str {
+        match self {
+            Self::Verse => "Куплет",
+            Self::Chorus => "Приспів",
+            Self::Slide => "Слайд",
+            Self::VerseWithChorus => "&Куплет",
+            Self::ChorusWithVerse => "&Приспів",
+        }
+    }
+}
+
+/// One editable block of a song. The block is stored in the same textual
+/// format as older RustProjector/SoftProjector songs, so no database migration
+/// is required and existing songs keep working.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SongBlock {
+    pub kind: StanzaKind,
+    /// Marker exactly as it was found in the song (for example `Куплет`).
+    /// An empty marker is used for a free-form song without stanza titles.
+    pub marker: String,
+    /// Optional text after the marker, for example `1` in `Куплет 1`.
+    pub title: String,
+    pub text: String,
+}
+
+impl SongBlock {
+    pub fn new(kind: StanzaKind) -> Self {
+        Self {
+            kind,
+            marker: kind.default_marker().to_string(),
+            title: String::new(),
+            text: String::new(),
+        }
+    }
+
+    /// The complete marker line (without trailing newline).
+    pub fn marker_line(&self) -> String {
+        let marker = self.marker.trim();
+        if marker.is_empty() {
+            return String::new();
+        }
+        let title = self.title.trim();
+        if title.is_empty() {
+            marker.to_string()
+        } else {
+            format!("{marker} {title}")
+        }
+    }
+}
+
+/// Recognise a stanza marker and return the matched prefix plus its kind.
+/// Longer (`&`) markers are checked first.
+pub fn stanza_marker(s: &str) -> Option<(&'static str, StanzaKind)> {
+    const MARKERS: &[(&str, StanzaKind)] = &[
+        ("&Verse", StanzaKind::VerseWithChorus),
+        ("&Куплет", StanzaKind::VerseWithChorus),
+        ("&Strophe", StanzaKind::VerseWithChorus),
+        ("&Verš", StanzaKind::VerseWithChorus),
+        ("&Chorus", StanzaKind::ChorusWithVerse),
+        ("&Sbor", StanzaKind::ChorusWithVerse),
+        ("&Refrain", StanzaKind::ChorusWithVerse),
+        ("&Припев", StanzaKind::ChorusWithVerse),
+        ("&Приспів", StanzaKind::ChorusWithVerse),
+        ("&Refrén", StanzaKind::ChorusWithVerse),
+        ("Verse", StanzaKind::Verse),
+        ("Куплет", StanzaKind::Verse),
+        ("Strophe", StanzaKind::Verse),
+        ("Verš", StanzaKind::Verse),
+        ("Chorus", StanzaKind::Chorus),
+        ("Sbor", StanzaKind::Chorus),
+        ("Refrain", StanzaKind::Chorus),
+        ("Припев", StanzaKind::Chorus),
+        ("Приспів", StanzaKind::Chorus),
+        ("Refrén", StanzaKind::Chorus),
+        ("Slide", StanzaKind::Slide),
+        ("Слайд", StanzaKind::Slide),
+        ("Dia", StanzaKind::Slide),
+        ("Snímek", StanzaKind::Slide),
+        ("Insert", StanzaKind::Slide),
+        ("Вставка", StanzaKind::Slide),
+        ("Einfügung", StanzaKind::Slide),
+        ("Vložka", StanzaKind::Slide),
+        ("Intro", StanzaKind::Slide),
+        ("Вступление", StanzaKind::Slide),
+        ("Einleitung", StanzaKind::Slide),
+        ("Úvod", StanzaKind::Slide),
+        ("Ending", StanzaKind::Slide),
+        ("Окончание", StanzaKind::Slide),
+        ("Закінчення", StanzaKind::Slide),
+        ("Ende", StanzaKind::Slide),
+        ("Závěr", StanzaKind::Slide),
+    ];
+    MARKERS
+        .iter()
+        .find(|(marker, _)| s.starts_with(marker))
+        .map(|(marker, kind)| (*marker, *kind))
+}
+
+/// Split the legacy-compatible song text into editable blocks.
+pub fn song_blocks(text: &str) -> Vec<SongBlock> {
+    let normalized = text.replace("\r\n", "\n");
+    let mut blocks = Vec::new();
+    let mut preamble = String::new();
+    let mut current: Option<(StanzaKind, &'static str, String, String)> = None;
+
+    let flush = |blocks: &mut Vec<SongBlock>,
+                 current: &mut Option<(StanzaKind, &'static str, String, String)>| {
+        if let Some((kind, marker, title, body)) = current.take() {
+            blocks.push(SongBlock {
+                kind,
+                marker: marker.to_string(),
+                title,
+                text: body.trim().to_string(),
+            });
+        }
+    };
+
+    for line in normalized.split('\n') {
+        if let Some((marker, kind)) = stanza_marker(line) {
+            flush(&mut blocks, &mut current);
+            current = Some((
+                kind,
+                marker,
+                line[marker.len()..].trim_start().to_string(),
+                String::new(),
+            ));
+        } else if let Some((_, _, _, body)) = current.as_mut() {
+            body.push_str(line);
+            body.push('\n');
+        } else {
+            preamble.push_str(line);
+            preamble.push('\n');
+        }
+    }
+    flush(&mut blocks, &mut current);
+
+    let preamble = preamble.trim();
+    if !preamble.is_empty() {
+        if blocks.is_empty() {
+            // Keep free-form songs free-form when they are saved unchanged.
+            blocks.push(SongBlock {
+                kind: StanzaKind::Slide,
+                marker: String::new(),
+                title: String::new(),
+                text: preamble.to_string(),
+            });
+        } else {
+            blocks.insert(
+                0,
+                SongBlock {
+                    kind: StanzaKind::Slide,
+                    marker: StanzaKind::Slide.default_marker().to_string(),
+                    title: String::new(),
+                    text: preamble.to_string(),
+                },
+            );
+        }
+    }
+
+    blocks
+}
+
+/// Serialise editable blocks back into the legacy-compatible song text.
+pub fn song_blocks_to_text(blocks: &[SongBlock]) -> String {
+    let mut parts = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let body = block.text.trim();
+        let marker = block.marker_line();
+        if marker.is_empty() && body.is_empty() {
+            continue;
+        }
+        let mut part = String::new();
+        if !marker.is_empty() {
+            part.push_str(&marker);
+            part.push('\n');
+        }
+        part.push_str(body);
+        parts.push(part);
+    }
+    parts.join("\n\n")
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Songbook {
     pub id: i64,
@@ -523,6 +730,18 @@ impl Song {
         Ok(last.unwrap_or(0) as i32 + 1)
     }
 
+    /// Editable source blocks of the song. Existing songs are split by their
+    /// stanza markers; free-form songs produce a single block.
+    pub fn blocks(&self) -> Vec<SongBlock> {
+        song_blocks(&self.song_text)
+    }
+
+    /// Replace the song text from editable blocks while keeping the legacy
+    /// marker format used by the projector and by imported songs.
+    pub fn set_blocks(&mut self, blocks: &[SongBlock]) {
+        self.song_text = song_blocks_to_text(blocks);
+    }
+
     /// Prepare the ordered list of stanzas, following the singing order rules
     /// of the original implementation (verses, refrain, inserts, `&` parts).
     pub fn text_list(&self) -> Vec<String> {
@@ -725,6 +944,62 @@ mod tests {
             song_text: text.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn blocks_roundtrip_preserve_projection_order() {
+        let song = song_with_text(
+            "Куплет 1\nfirst line\nsecond line\n\nПриспів\nchorus line\n\nКуплет 2\nthird line",
+        );
+        let blocks = song.blocks();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].kind, StanzaKind::Verse);
+        assert_eq!(blocks[0].marker, "Куплет");
+        assert_eq!(blocks[0].title, "1");
+        assert_eq!(blocks[0].text, "first line\nsecond line");
+        assert_eq!(blocks[1].kind, StanzaKind::Chorus);
+        assert_eq!(blocks[2].kind, StanzaKind::Verse);
+
+        let mut rebuilt = song.clone();
+        rebuilt.set_blocks(&blocks);
+        assert_eq!(rebuilt.text_list(), song.text_list());
+        assert_eq!(rebuilt.stanza(0).stanza, song.stanza(0).stanza);
+    }
+
+    #[test]
+    fn freeform_song_stays_freeform() {
+        let song = song_with_text("Just one free-form slide\nwith two lines");
+        let blocks = song.blocks();
+        assert_eq!(blocks.len(), 1);
+        assert!(blocks[0].marker.is_empty());
+        assert_eq!(song_blocks_to_text(&blocks), song.song_text);
+    }
+
+    #[test]
+    fn intro_before_markers_is_kept_as_slide() {
+        let song = song_with_text("Prelude line\nКуплет 1\nverse line");
+        let blocks = song.blocks();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].kind, StanzaKind::Slide);
+        assert_eq!(blocks[0].text, "Prelude line");
+        assert_eq!(blocks[1].text, "verse line");
+    }
+
+    #[test]
+    fn extended_markers_are_classified() {
+        assert_eq!(
+            stanza_marker("&Куплет 2").map(|(_, kind)| kind),
+            Some(StanzaKind::VerseWithChorus)
+        );
+        assert_eq!(
+            stanza_marker("Приспів").map(|(_, kind)| kind),
+            Some(StanzaKind::Chorus)
+        );
+        assert_eq!(
+            stanza_marker("Slide 3").map(|(_, kind)| kind),
+            Some(StanzaKind::Slide)
+        );
+        assert_eq!(stanza_marker("Just lyrics"), None);
     }
 
     #[test]

@@ -16,6 +16,7 @@ winres = "0.1"
 [dependencies]
 rp-core = { path = "../rp-core" }
 anyhow = "1"
+base64 = "0.22"
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "tiff"] }
 rfd = "0.15"

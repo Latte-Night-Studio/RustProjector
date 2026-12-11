@@ -31,14 +31,15 @@ RustProjector — церковна програма проєкції для Wind
 
 - **Ukrainian interface** — all user-visible labels, dialogs and messages.
 - **Windows 11 friendly design** — Fluent-inspired light and dark themes, rounded surfaces and automatic system theme detection.
-- **Songs** — songbooks, categories, search, stanza-aware text formatting (verse / chorus / insert blocks), private display settings, `.rpsong` import and export.
+- **Songs** — songbooks, categories, search, a block editor for verse / chorus / slide parts (serialized to the legacy stanza format), private display settings, `.rpsong` import and export.
 - **Bible** — multiple versions, book/chapter navigation, full-text search, multi-verse selection, up to three versions on screen, `.rpbible` import and export.
 - **Announcements** — split into slides using title markers, optional timing, private display settings.
-- **Slideshows** — image collections stored in the database, thumbnails, reordering, JPEG preview generation.
+- **Slideshows** — image collections plus PowerPoint (`.pptx`, `.pptm`, `.ppsx`, `.ppsm`) and HTML/reveal.js decks rendered into slides, stored in the database with thumbnails and reordering.
 - **Media** — image and video library. Images are rendered by the projector; videos are opened in the system default player.
 - **Schedule** — a mixed service order of songs, Bible passages, announcements, slideshows and media, saved as `.rpschedule`.
 - **Themes** — separate settings for two display outputs, Bible/song/announcement/passive sections, `.rptheme` import and export.
 - **Projection** — a separate fullscreen-capable window on the selected monitor with keyboard control (`←`, `→`/`Space`, `B`, `Esc`).
+- **Polished dialogs** — song, songbook, Bible and slideshow management uses in-app modal dialogs with explicit selection, confirmation and keyboard-free operation.
 - **Automatic updates** — GitHub Releases based, with SHA-256 verification and an in-app update banner.
 
 ## File formats
@@ -78,7 +79,7 @@ The application binary is written to `target/release/rustprojector.exe`.
 To build the installer, download [NSIS 3.11](https://nsis.sourceforge.io/Download) (portable zip is enough) and run:
 
 ```powershell
-.\installer\build-installer.ps1 -Version 0.3.0 -NsisDir C:\Tools\nsis-3.11
+.\installer\build-installer.ps1 -Version 0.4.0 -NsisDir C:\Tools\nsis-3.11
 ```
 
 The installer and its SHA-256 file are written to `dist\`. The script accepts `-SourceExe` and `-OutputDir` for custom builds.
@@ -95,6 +96,7 @@ The installer and its SHA-256 file are written to `dist\`. The script accepts `-
 ## Notes
 
 - Video playback is delegated to the operating system's default media player, because `egui` has no built-in video renderer.
+- PowerPoint import uses the installed Microsoft PowerPoint to export slides; HTML import uses Microsoft Edge or Google Chrome in headless mode. Animations and videos are not preserved — each slide is stored as a rendered image.
 - The user interface is in Ukrainian; legacy English song category names in migrated databases are still recognised.
 - Display control overlays from the original application are not reproduced.
 - The updater replaces `rustprojector.exe` only. Releases that add new files require running the installer once.

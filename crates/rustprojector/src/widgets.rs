@@ -1,6 +1,7 @@
 //! Small UI helpers and platform integration.
 
-use eframe::egui::{self, ComboBox, DragValue, FontId, RichText, Ui};
+use crate::ui_theme;
+use eframe::egui::{self, Button, ComboBox, DragValue, FontId, Frame, RichText, Ui};
 use rp_core::{FontSpec, RgbColor};
 
 /// Colour picker bound to an [`RgbColor`].
@@ -94,22 +95,97 @@ pub fn background_edit(
     });
 }
 
-/// A text preview area with a dark background.
-pub fn dark_preview(ui: &mut Ui, height: f32, text: &str) {
-    egui::Frame::new()
-        .fill(egui::Color32::from_rgb(12, 12, 16))
-        .inner_margin(12.0)
+/// Rounded card used by modal dialogs.
+pub fn dialog_frame(ctx: &egui::Context) -> Frame {
+    let visuals = ctx.style().visuals.clone();
+    Frame::new()
+        .fill(ui_theme::card_fill(&visuals))
+        .stroke(egui::Stroke::new(1.0_f32, ui_theme::card_stroke(&visuals)))
+        .corner_radius(egui::CornerRadius::same(14))
+        .shadow(visuals.window_shadow)
+        .inner_margin(egui::Margin::ZERO)
+}
+
+/// Width that keeps a dialog inside the application window with a generous
+/// margin at every DPI scale.
+pub fn dialog_width(ctx: &egui::Context, max: f32) -> f32 {
+    (ctx.screen_rect().width() - 56.0).clamp(320.0, max)
+}
+
+/// Height that keeps a dialog inside the application window.
+pub fn dialog_height(ctx: &egui::Context, max: f32) -> f32 {
+    (ctx.screen_rect().height() - 56.0).clamp(280.0, max)
+}
+
+/// Filled accent button used for the primary action in a dialog.
+pub fn accent_button(text: impl Into<String>, visuals: &egui::Visuals) -> Button<'static> {
+    let accent = if visuals.dark_mode {
+        ui_theme::ACCENT_DARK
+    } else {
+        ui_theme::ACCENT
+    };
+    Button::new(RichText::new(text).color(ui_theme::on_accent(visuals)))
+        .fill(accent)
+        .stroke(egui::Stroke::NONE)
+        .corner_radius(7)
+}
+
+/// Rounded dialog header. Returns `true` when the close button was clicked.
+pub fn dialog_header(ui: &mut Ui, icon: &str, title: &str, subtitle: &str) -> bool {
+    let visuals = ui.style().visuals.clone();
+    let accent = if visuals.dark_mode {
+        ui_theme::ACCENT_DARK
+    } else {
+        ui_theme::ACCENT
+    };
+    let on_accent = ui_theme::on_accent(&visuals);
+    let mut close = false;
+
+    Frame::new()
+        .fill(ui_theme::chrome_fill(&visuals))
+        .inner_margin(egui::Margin::symmetric(18, 14))
         .show(ui, |ui| {
-            ui.set_min_height(height);
-            egui::ScrollArea::vertical()
-                .max_height(height)
-                .show(ui, |ui| {
-                    ui.label(
-                        RichText::new(text)
-                            .font(FontId::proportional(15.0))
-                            .color(egui::Color32::LIGHT_GRAY),
-                    );
+            ui.horizontal(|ui| {
+                let (mark, _) =
+                    ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(mark, egui::CornerRadius::same(10), accent);
+                ui.painter().text(
+                    mark.center(),
+                    egui::Align2::CENTER_CENTER,
+                    icon,
+                    FontId::proportional(19.0),
+                    on_accent,
+                );
+                ui.add_space(2.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(title).size(18.0).strong());
+                    if !subtitle.is_empty() {
+                        ui.label(RichText::new(subtitle).size(12.0).weak());
+                    }
                 });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(Button::new(RichText::new("✕").size(15.0)).frame(false))
+                        .on_hover_text("Закрити")
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+        });
+    close
+}
+
+/// A standard dialog footer row with a top divider.
+pub fn dialog_footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let visuals = ui.style().visuals.clone();
+    Frame::new()
+        .fill(ui_theme::chrome_fill(&visuals))
+        .inner_margin(egui::Margin::symmetric(18, 12))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| add(ui));
         });
 }
 

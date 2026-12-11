@@ -8,7 +8,7 @@ use eframe::egui::{self, Key, ViewportBuilder, ViewportCommand, ViewportId};
 use rp_core::theme::ThemeInfo;
 use rp_core::{
     Announcement, BibleSearch, BibleSession, BibleVersion, Database, MediaItem, ScheduleItem,
-    Settings, SlideShow, SlideShowInfo, Song, Songbook, Theme,
+    Settings, SlideShow, SlideShowInfo, SlideShowItem, Song, Songbook, Theme,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +35,26 @@ pub struct SlideshowDraft {
     pub name: String,
     pub info: String,
     pub files: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// Where the rendered slides of a background presentation import go.
+pub enum PresentationJobTarget {
+    NewShow {
+        name: String,
+        info: String,
+        files: Vec<String>,
+    },
+    ExistingShow {
+        id: i64,
+    },
+}
+
+/// A PowerPoint/HTML import running on a worker thread so the UI keeps
+/// repainting while PowerPoint or Edge does the rendering.
+pub struct PresentationJob {
+    pub target: PresentationJobTarget,
+    pub receiver: std::sync::mpsc::Receiver<Result<Vec<SlideShowItem>, String>>,
 }
 
 pub struct App {
@@ -55,6 +75,9 @@ pub struct App {
     pub selected_song: i64,
     pub song_editor: Option<songs_ui::SongEditor>,
     pub show_songbooks: bool,
+    pub selected_songbook: i64,
+    pub songbook_manage_search: String,
+    pub songbook_confirm_delete: i64,
     pub new_songbook_name: String,
     pub new_songbook_info: String,
     pub songbook_edit: Option<(i64, String, String)>,
@@ -71,6 +94,9 @@ pub struct App {
     pub bible_results: Vec<BibleSearch>,
     pub bible_extra_sessions: std::collections::HashMap<i64, BibleSession>,
     pub show_bible_manager: bool,
+    pub selected_bible_version: i64,
+    pub bible_manage_search: String,
+    pub bible_confirm_delete: i64,
 
     pub announcements: Vec<Announcement>,
     pub announcement_editor: Option<Announcement>,
@@ -80,6 +106,8 @@ pub struct App {
     pub current_slideshow: Option<SlideShow>,
     pub slideshow_loaded_id: i64,
     pub slideshow_draft: Option<SlideshowDraft>,
+    pub slideshow_confirm_delete: bool,
+    pub presentation_job: Option<PresentationJob>,
 
     pub media: Vec<MediaItem>,
     pub selected_media: usize,
@@ -133,6 +161,9 @@ impl App {
             selected_song: 0,
             song_editor: None,
             show_songbooks: false,
+            selected_songbook: 0,
+            songbook_manage_search: String::new(),
+            songbook_confirm_delete: 0,
             new_songbook_name: String::new(),
             new_songbook_info: String::new(),
             songbook_edit: None,
@@ -148,6 +179,9 @@ impl App {
             bible_results: Vec::new(),
             bible_extra_sessions: std::collections::HashMap::new(),
             show_bible_manager: false,
+            selected_bible_version: 0,
+            bible_manage_search: String::new(),
+            bible_confirm_delete: 0,
             announcements: Vec::new(),
             announcement_editor: None,
             slideshow_infos: Vec::new(),
@@ -155,6 +189,8 @@ impl App {
             current_slideshow: None,
             slideshow_loaded_id: 0,
             slideshow_draft: None,
+            slideshow_confirm_delete: false,
+            presentation_job: None,
             media: Vec::new(),
             selected_media: 0,
             schedule: Vec::new(),
@@ -218,6 +254,14 @@ impl App {
             Ok(books) => self.songbooks = books,
             Err(err) => self.set_error("Не вдалося завантажити збірники", err),
         }
+        if !self
+            .songbooks
+            .iter()
+            .any(|book| book.id == self.selected_songbook)
+        {
+            self.selected_songbook = 0;
+            self.songbook_edit = None;
+        }
     }
 
     pub fn reload_announcements(&mut self) {
@@ -231,6 +275,19 @@ impl App {
         match SlideShow::load_all(&self.db) {
             Ok(list) => self.slideshow_infos = list,
             Err(err) => self.set_error("Не вдалося завантажити слайд-шоу", err),
+        }
+        if !self
+            .slideshow_infos
+            .iter()
+            .any(|info| info.id == self.selected_slideshow)
+        {
+            self.selected_slideshow = self
+                .slideshow_infos
+                .first()
+                .map(|info| info.id)
+                .unwrap_or(0);
+            self.slideshow_loaded_id = 0;
+            self.current_slideshow = None;
         }
     }
 
@@ -316,6 +373,125 @@ impl App {
                 self.current_slideshow = None;
                 self.slideshow_loaded_id = 0;
                 self.set_error("Не вдалося завантажити слайд-шоу", err);
+            }
+        }
+    }
+
+    /// Render presentation files into slide images on a worker thread.
+    /// Returns `false` if another import is still running.
+    pub fn start_presentation_import(
+        &mut self,
+        target: PresentationJobTarget,
+        paths: Vec<String>,
+        start_order: i32,
+    ) -> bool {
+        if self.presentation_job.is_some() {
+            self.set_status("Імпорт презентації вже виконується…");
+            return false;
+        }
+        if paths.is_empty() {
+            return false;
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = crate::presentation_import::import_files(&paths, start_order);
+            let _ = sender.send(result);
+        });
+        self.presentation_job = Some(PresentationJob { target, receiver });
+        self.set_status("Імпортую презентацію…");
+        true
+    }
+
+    pub fn poll_presentation_import(&mut self, ctx: &egui::Context) {
+        let Some(job) = self.presentation_job.as_ref() else {
+            return;
+        };
+        match job.receiver.try_recv() {
+            Ok(result) => {
+                let job = self.presentation_job.take().unwrap();
+                self.finish_presentation_import(job.target, result);
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.presentation_job = None;
+                self.set_error(
+                    "Не вдалося додати презентацію",
+                    "робочий процес імпорту несподівано завершився",
+                );
+            }
+        }
+    }
+
+    fn finish_presentation_import(
+        &mut self,
+        target: PresentationJobTarget,
+        result: Result<Vec<SlideShowItem>, String>,
+    ) {
+        match (target, result) {
+            (PresentationJobTarget::NewShow { name, info, files }, Ok(items)) => {
+                let mut show = SlideShow {
+                    id: 0,
+                    name,
+                    info,
+                    slides: items,
+                };
+                match show.save(&self.db) {
+                    Ok(()) => {
+                        self.selected_slideshow = show.id;
+                        self.slideshow_loaded_id = 0;
+                        self.reload_slideshows();
+                        self.set_status(format!(
+                            "Слайд-шоу створено: {} слайдів",
+                            show.slides.len()
+                        ));
+                    }
+                    Err(err) => {
+                        self.slideshow_draft = Some(SlideshowDraft {
+                            name: show.name.clone(),
+                            info: show.info.clone(),
+                            files,
+                            error: Some(format!("Не вдалося створити слайд-шоу: {err}")),
+                        });
+                    }
+                }
+            }
+            (PresentationJobTarget::NewShow { name, info, files }, Err(err)) => {
+                self.set_error("Не вдалося додати презентацію", err.clone());
+                self.slideshow_draft = Some(SlideshowDraft {
+                    name,
+                    info,
+                    files,
+                    error: Some(err),
+                });
+            }
+            (PresentationJobTarget::ExistingShow { id }, Ok(mut items)) => {
+                match SlideShow::load(&self.db, id) {
+                    Ok(mut show) => {
+                        let count = items.len();
+                        show.slides.append(&mut items);
+                        match show.save(&self.db) {
+                            Ok(()) => {
+                                self.reload_slideshows();
+                                if self.selected_slideshow == id {
+                                    self.current_slideshow = Some(show);
+                                    self.slideshow_loaded_id = id;
+                                }
+                                self.set_status(format!("Додано слайдів: {count}"));
+                            }
+                            Err(err) => {
+                                self.set_error("Не вдалося зберегти слайд-шоу", err);
+                                self.current_slideshow = None;
+                                self.slideshow_loaded_id = 0;
+                            }
+                        }
+                    }
+                    Err(err) => self.set_error("Не вдалося завантажити слайд-шоу", err),
+                }
+            }
+            (PresentationJobTarget::ExistingShow { .. }, Err(err)) => {
+                self.set_error("Не вдалося додати презентацію", err);
             }
         }
     }
@@ -459,10 +635,18 @@ impl App {
                             ui.close_menu();
                             self.import_songbook_dialog();
                         }
-                        if ui.button("Експортувати поточний збірник...").clicked()
+                        if ui
+                            .add_enabled(
+                                self.songbook_filter > 0,
+                                egui::Button::new("Експортувати вибраний збірник..."),
+                            )
+                            .on_disabled_hover_text(
+                                "Виберіть збірник у вкладці «Пісні», щоб експортувати його",
+                            )
+                            .clicked()
                         {
                             ui.close_menu();
-                            self.export_songbook_dialog();
+                            self.export_songbook_dialog(self.songbook_filter);
                         }
                         ui.separator();
                         if ui.button("Імпортувати Біблію...").clicked() {
@@ -866,48 +1050,45 @@ impl App {
         }
         let mut open = self.about_open;
         let visuals = ctx.style().visuals.clone();
-        let accent = if visuals.dark_mode {
-            ui_theme::ACCENT_DARK
-        } else {
-            ui_theme::ACCENT
-        };
-        let on_accent = ui_theme::on_accent(&visuals);
-        egui::Window::new("Про RustProjector")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(430.0)
+        egui::Modal::new(egui::Id::new("about-modal"))
+            .frame(widgets::dialog_frame(ctx))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let (mark, _) =
-                        ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(mark, egui::CornerRadius::same(10), accent);
-                    ui.painter().text(
-                        mark.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "R",
-                        egui::FontId::proportional(24.0),
-                        on_accent,
-                    );
-                    ui.vertical(|ui| {
-                        ui.heading("RustProjector");
-                        ui.label(
-                            egui::RichText::new(format!("Версія {}", rp_core::APP_VERSION)).weak(),
+                ui.set_width(widgets::dialog_width(ctx, 480.0));
+                if widgets::dialog_header(
+                    ui,
+                    "R",
+                    "RustProjector",
+                    &format!("Версія {}", rp_core::APP_VERSION),
+                ) {
+                    open = false;
+                }
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(20, 16))
+                    .show(ui, |ui| {
+                        ui.label("Церковна програма проєкції з українським інтерфейсом.");
+                        ui.label("Натхненна SoftProjector 2 і написана незалежно на Rust.");
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                        ui.label("Власний формат даних RustProjector (SQLite, схема 3).");
+                        ui.label(format!("База даних: {}", self.db.path().display()));
+                        ui.label("Ліцензія: GPL-3.0-or-later");
+                    });
+                widgets::dialog_footer(ui, |ui| {
+                    if ui.button("Сторінка проєкту на GitHub").clicked() {
+                        widgets::open_external(
+                            "https://github.com/Latte-Night-Studio/RustProjector",
                         );
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(widgets::accent_button("Закрити", &visuals))
+                            .clicked()
+                        {
+                            open = false;
+                        }
                     });
                 });
-                ui.add_space(8.0);
-                ui.label("Церковна програма проєкції з українським інтерфейсом.");
-                ui.label("Натхненна SoftProjector 2 і написана незалежно на Rust.");
-                ui.separator();
-                ui.label("Власний формат даних RustProjector (SQLite, схема 3).");
-                ui.label(format!("База даних: {}", self.db.path().display()));
-                ui.label("Ліцензія: GPL-3.0-or-later");
-                ui.add_space(6.0);
-                if ui.button("Сторінка проєкту на GitHub").clicked() {
-                    widgets::open_external("https://github.com/Latte-Night-Studio/RustProjector");
-                }
             });
         self.about_open = open;
     }
@@ -923,6 +1104,7 @@ impl eframe::App for App {
         self.poll_auto_advance(ctx.input(|i| i.time));
         self.poll_video();
         self.update.poll();
+        self.poll_presentation_import(ctx);
         if self.update.checking
             || self.update.downloading
             || (self.update.ready.is_some() && !self.update.can_install())

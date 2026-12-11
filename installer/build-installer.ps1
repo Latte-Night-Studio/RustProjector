@@ -1,14 +1,14 @@
 # Build the per-user Windows installer with NSIS.
 #
 # Example:
-#   .\installer\build-installer.ps1 -Version 0.3.0 -NsisDir C:\Tools\nsis-3.11
+#   .\installer\build-installer.ps1 -Version 0.4.0 -NsisDir C:\Tools\nsis-3.11
 #
 # The release executable is taken from target\release\rustprojector.exe unless
 # -SourceExe is supplied.  The installer and its SHA-256 file are written to
 # dist\ by default.
 
 param(
-    [string]$Version = "0.3.0",
+    [string]$Version = "0.4.0",
     [string]$SourceExe = "",
     [string]$NsisDir = $env:NSIS_DIR,
     [string]$OutputDir = ""
