@@ -1,0 +1,13 @@
+[package]
+name = "rp-remote-proto"
+description = "Wire protocol shared by RustProjector and the RustProjector Remote app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

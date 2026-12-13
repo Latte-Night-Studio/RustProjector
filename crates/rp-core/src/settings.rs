@@ -44,6 +44,26 @@ impl Default for GeneralSettings {
     }
 }
 
+/// Settings for the built-in phone remote control server.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteSettings {
+    pub enabled: bool,
+    pub port: u16,
+    /// Six digit code shown on the desktop and entered on the phone.
+    pub access_code: String,
+}
+
+impl Default for RemoteSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            port: 47654,
+            access_code: String::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SpMainSettings {
     pub sp_splitter: Vec<u8>,
@@ -115,6 +135,7 @@ pub struct Settings {
     pub bible_sets: BibleVersionSettings,
     pub bible_sets2: BibleVersionSettings,
     pub slide_sets: SlideShowSettings,
+    pub remote: RemoteSettings,
 }
 
 impl Settings {
@@ -131,6 +152,7 @@ impl Settings {
         let mut found_b1 = false;
         let mut found_b2 = false;
         let mut found_pix = false;
+        let mut found_remote = false;
 
         let mut stmt = db.conn().prepare("SELECT type, sets FROM Settings")?;
         let mut rows = stmt.query([])?;
@@ -158,12 +180,20 @@ impl Settings {
                     found_pix = true;
                     settings.slide_sets = parse_pix(&blob);
                 }
+                "remote" => {
+                    found_remote = true;
+                    if let Ok(remote) = serde_json::from_str::<RemoteSettings>(&blob) {
+                        settings.remote = remote;
+                    }
+                }
                 _ => {}
             }
         }
 
         if !(found_general && found_sp && found_b1 && found_b2 && found_pix) {
             settings.save_new(db)?;
+        } else if !found_remote {
+            settings.save(db)?;
         }
         Ok(settings)
     }
@@ -174,6 +204,10 @@ impl Settings {
         db.set_setting_blob("bible1", &bible_to_string(&self.bible_sets, true))?;
         db.set_setting_blob("bible2", &bible_to_string(&self.bible_sets2, false))?;
         db.set_setting_blob("pix", &pix_to_string(&self.slide_sets))?;
+        db.set_setting_blob(
+            "remote",
+            &serde_json::to_string(&self.remote).unwrap_or_else(|_| "{}".into()),
+        )?;
         Ok(())
     }
 
@@ -364,5 +398,18 @@ mod tests {
     fn hex_roundtrip() {
         let data = vec![0, 1, 15, 16, 255];
         assert_eq!(decode_hex(&encode_hex(&data)), data);
+    }
+
+    #[test]
+    fn remote_settings_roundtrip() {
+        let mut remote = RemoteSettings::default();
+        remote.enabled = true;
+        remote.port = 45678;
+        remote.access_code = "123456".into();
+        let encoded = serde_json::to_string(&remote).unwrap();
+        let decoded: RemoteSettings = serde_json::from_str(&encoded).unwrap();
+        assert!(decoded.enabled);
+        assert_eq!(decoded.port, 45678);
+        assert_eq!(decoded.access_code, "123456");
     }
 }

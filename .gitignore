@@ -4,3 +4,6 @@ dist/
 *.pdb
 .idea/
 .vscode/
+.signing/
+*.jks
+*.keystore

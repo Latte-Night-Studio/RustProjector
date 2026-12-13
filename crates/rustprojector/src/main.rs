@@ -8,6 +8,8 @@ mod bible_ui;
 mod media_ui;
 mod presentation_import;
 mod project;
+mod remote;
+mod remote_ui;
 mod schedule_ui;
 mod settings_ui;
 mod slideshows_ui;

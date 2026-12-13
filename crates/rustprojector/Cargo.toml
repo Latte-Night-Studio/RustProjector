@@ -15,14 +15,19 @@ winres = "0.1"
 
 [dependencies]
 rp-core = { path = "../rp-core" }
+rp-remote-proto = { path = "../rp-remote-proto" }
 anyhow = "1"
 base64 = "0.22"
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "tiff"] }
+local-ip-address = "0.6"
+rand = "0.8"
 rfd = "0.15"
 regex = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+tiny_http = "0.12"
 ureq = "2.12"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 raw-window-handle = "0.6"

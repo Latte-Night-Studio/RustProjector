@@ -37,7 +37,8 @@ pub use format::{
 pub use media::MediaItem;
 pub use schedule::{ScheduleItem, ScheduleKind};
 pub use settings::{
-    BibleVersionSettings, DisplayControlsSettings, GeneralSettings, Settings, SlideShowSettings,
+    BibleVersionSettings, DisplayControlsSettings, GeneralSettings, RemoteSettings, Settings,
+    SlideShowSettings,
 };
 pub use slideshow::{SlideShow, SlideShowInfo, SlideShowItem};
 pub use song::{

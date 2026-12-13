@@ -1,6 +1,7 @@
 //! Application shell: shared state, menus, tabs and the projector viewport.
 
 use crate::project::{ImageCache, Presentation, Projected};
+use crate::remote::RemoteService;
 use crate::songs_ui;
 use crate::ui_theme;
 use crate::widgets;
@@ -67,6 +68,9 @@ pub struct App {
     pub status: String,
     pub error: Option<String>,
     pub about_open: bool,
+    pub remote: RemoteService,
+    pub remote_open: bool,
+    pub remote_draft: Option<crate::remote_ui::RemoteDraft>,
 
     pub songs: Vec<Song>,
     pub songbooks: Vec<Songbook>,
@@ -145,6 +149,13 @@ impl App {
         let theme = Theme::load(&db, theme_id)?;
         settings.general.current_theme_id = theme.theme_id;
 
+        if crate::remote::ensure_access_code(&mut settings) {
+            if let Err(err) = settings.save(&db) {
+                eprintln!("failed to save generated remote access code: {err}");
+            }
+        }
+        let remote = RemoteService::new(&settings.remote, db.path());
+
         let mut app = App {
             db,
             settings,
@@ -154,6 +165,9 @@ impl App {
             status: String::new(),
             error: None,
             about_open: false,
+            remote,
+            remote_open: false,
+            remote_draft: None,
             songs: Vec::new(),
             songbooks: Vec::new(),
             song_search: String::new(),
@@ -699,6 +713,23 @@ impl App {
                         if self.update.checking {
                             ui.spinner();
                         }
+                        let remote_label = if self.remote.is_running() {
+                            if self.remote.client_count > 0 {
+                                format!("📱 Пульт ({})", self.remote.client_count)
+                            } else {
+                                "📱 Пульт".to_string()
+                            }
+                        } else {
+                            "📱 Пульт".to_string()
+                        };
+                        let remote_hint = if self.remote.is_running() {
+                            "Пульт увімкнено. Натисніть, щоб показати адресу та код для телефону."
+                        } else {
+                            "Керування проєкцією з Android або iPhone."
+                        };
+                        if ui.button(remote_label).on_hover_text(remote_hint).clicked() {
+                            self.remote_open = true;
+                        }
                         let db_name = self
                             .db
                             .path()
@@ -1101,8 +1132,19 @@ impl eframe::App for App {
             self.last_dark = dark;
             widgets::apply_window_chrome(&*frame, dark);
         }
+        let remote_commands = self.remote.take_commands();
+        for command in remote_commands {
+            self.apply_remote_command(command);
+        }
+        if self.remote.is_running() {
+            // Wake up often enough to apply phone commands even when the
+            // desktop window is idle.
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
         self.poll_auto_advance(ctx.input(|i| i.time));
         self.poll_video();
+        self.remote
+            .update_snapshot(&self.presentation, self.projector_open);
         self.update.poll();
         self.poll_presentation_import(ctx);
         if self.update.checking
@@ -1142,6 +1184,7 @@ impl eframe::App for App {
         self.slideshow_dialog(ctx);
         self.bible_manager_window(ctx);
         self.about_window(ctx);
+        self.remote_window(ctx);
         self.projector_window(ctx);
     }
 }

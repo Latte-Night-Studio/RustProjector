@@ -258,6 +258,27 @@ impl App {
 
                 ui.add_space(16.0);
                 ui.separator();
+                ui.heading("Дистанційне керування");
+                ui.horizontal(|ui| {
+                    let status = if self.remote.is_running() {
+                        format!("Пульт працює на порту {}", self.settings.remote.port)
+                    } else {
+                        "Пульт вимкнено".to_string()
+                    };
+                    ui.label(status);
+                    if ui.button("Налаштувати пульт...").clicked() {
+                        self.remote_open = true;
+                    }
+                });
+                ui.label(
+                    RichText::new(
+                        "Застосунок RustProjector Remote для Android та iPhone керує слайдами, піснями, слайд-шоу і Біблією.",
+                    )
+                    .weak(),
+                );
+
+                ui.add_space(16.0);
+                ui.separator();
                 ui.heading("База даних");
                 ui.label(RichText::new(self.db.path().display().to_string()).monospace());
                 ui.label(
