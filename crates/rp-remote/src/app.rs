@@ -55,6 +55,15 @@ struct Toast {
     shown_at: f64,
 }
 
+/// Space occupied by Android system bars, in egui points.
+#[derive(Clone, Copy, Default)]
+struct SafeArea {
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
 #[derive(Default)]
 struct PendingActions {
     connect: bool,
@@ -100,6 +109,10 @@ pub struct RemoteApp {
     chapter_request: Option<(i32, i32)>,
     toast: Option<Toast>,
     now: f64,
+    safe_area: SafeArea,
+    last_inset_check: f64,
+    last_screen_size: Vec2,
+    inset_attempts: u32,
 }
 
 impl RemoteApp {
@@ -131,6 +144,10 @@ impl RemoteApp {
             chapter_request: None,
             toast: None,
             now: 0.0,
+            safe_area: SafeArea::default(),
+            last_inset_check: f64::NEG_INFINITY,
+            last_screen_size: Vec2::ZERO,
+            inset_attempts: 0,
         };
         app.start_discovery(cc.egui_ctx.clone());
         if app.connection.is_complete() {
@@ -428,13 +445,17 @@ impl RemoteApp {
     fn top_bar(&mut self, ctx: &egui::Context) {
         let visuals = ctx.style().visuals.clone();
         let main = self.view == View::Main;
+        let left = (14.0 + self.safe_area.left).round().clamp(0.0, 100.0) as i8;
+        let right = (14.0 + self.safe_area.right).round().clamp(0.0, 100.0) as i8;
         egui::TopBottomPanel::top("rp-remote-top")
-            .frame(
-                Frame::new()
-                    .fill(visuals.panel_fill)
-                    .inner_margin(Margin::symmetric(14, 8)),
-            )
+            .frame(Frame::new().fill(visuals.panel_fill).inner_margin(Margin {
+                left,
+                right,
+                top: 8,
+                bottom: 8,
+            }))
             .show(ctx, |ui| {
+                ui.add_space(self.safe_area.top);
                 ui.horizontal(|ui| {
                     brand_badge(ui, &visuals);
                     ui.add_space(4.0);
@@ -474,12 +495,19 @@ impl RemoteApp {
     fn bottom_nav(&mut self, ctx: &egui::Context) {
         let visuals = ctx.style().visuals.clone();
         let current = self.tab;
+        let left = (10.0 + self.safe_area.left).round().clamp(0.0, 100.0) as i8;
+        let right = (10.0 + self.safe_area.right).round().clamp(0.0, 100.0) as i8;
         let mut clicked = None;
         egui::TopBottomPanel::bottom("rp-remote-nav")
             .frame(
                 Frame::new()
                     .fill(visuals.window_fill)
-                    .inner_margin(Margin::symmetric(10, 8))
+                    .inner_margin(Margin {
+                        left,
+                        right,
+                        top: 8,
+                        bottom: 8,
+                    })
                     .stroke(Stroke::new(1.0_f32, theme::card_stroke(&visuals))),
             )
             .show(ctx, |ui| {
@@ -506,6 +534,7 @@ impl RemoteApp {
                         }
                     }
                 });
+                ui.add_space(self.safe_area.bottom);
             });
         if let Some(tab) = clicked {
             self.tab = tab;
@@ -514,12 +543,15 @@ impl RemoteApp {
 
     fn central(&mut self, ctx: &egui::Context) {
         let visuals = ctx.style().visuals.clone();
+        let left = (14.0 + self.safe_area.left).round().clamp(0.0, 100.0) as i8;
+        let right = (14.0 + self.safe_area.right).round().clamp(0.0, 100.0) as i8;
         egui::CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(visuals.panel_fill)
-                    .inner_margin(Margin::symmetric(14, 10)),
-            )
+            .frame(Frame::new().fill(visuals.panel_fill).inner_margin(Margin {
+                left,
+                right,
+                top: 10,
+                bottom: 10,
+            }))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt(self.tab.id())
@@ -1255,11 +1287,19 @@ impl RemoteApp {
         } else {
             rp_remote_proto::DEFAULT_HTTP_PORT
         };
+        let left = (16.0 + self.safe_area.left).round().clamp(0.0, 100.0) as i8;
+        let right = (16.0 + self.safe_area.right).round().clamp(0.0, 100.0) as i8;
+        let bottom = self.safe_area.bottom;
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
                     .fill(visuals.panel_fill)
-                    .inner_margin(Margin::symmetric(16, 12)),
+                    .inner_margin(Margin {
+                        left,
+                        right,
+                        top: 12,
+                        bottom: 12,
+                    }),
             )
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
@@ -1504,6 +1544,7 @@ impl RemoteApp {
                                 .color(theme::muted(&visuals)),
                             );
                         });
+                        ui.add_space(bottom + 8.0);
                     });
             });
 
@@ -1545,7 +1586,10 @@ impl RemoteApp {
             Color32::from_rgb(43, 43, 43)
         };
         egui::Area::new("rp-remote-toast".into())
-            .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -88.0))
+            .anchor(
+                Align2::CENTER_BOTTOM,
+                Vec2::new(0.0, -88.0 - self.safe_area.bottom),
+            )
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 Frame::new()
@@ -1564,6 +1608,32 @@ impl RemoteApp {
 impl eframe::App for RemoteApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.now = ctx.input(|input| input.time);
+        let screen_size = ctx.screen_rect().size();
+        // Querying the system bars through JNI is cheap, but there is no need
+        // to do it on every frame.  Screen-size changes catch rotation, and the
+        // timed poll catches bars that appear after the first frame.
+        if screen_size != self.last_screen_size || self.now - self.last_inset_check >= 0.25 {
+            let (left, top, right, bottom) = crate::safe_area_insets();
+            let pixels_per_point = ctx.pixels_per_point().max(0.01);
+            self.safe_area = SafeArea {
+                left: left.max(0) as f32 / pixels_per_point,
+                top: top.max(0) as f32 / pixels_per_point,
+                right: right.max(0) as f32 / pixels_per_point,
+                bottom: bottom.max(0) as f32 / pixels_per_point,
+            };
+            self.last_screen_size = screen_size;
+            self.last_inset_check = self.now;
+            if left > 0 || top > 0 || right > 0 || bottom > 0 {
+                self.inset_attempts = 0;
+            } else {
+                self.inset_attempts = self.inset_attempts.saturating_add(1);
+            }
+        }
+        #[cfg(target_os = "android")]
+        if self.inset_attempts > 0 && self.inset_attempts < 40 {
+            // Insets can arrive a frame or two after the surface is created.
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         self.poll_events();
         self.poll_discovery();
         self.top_bar(ctx);

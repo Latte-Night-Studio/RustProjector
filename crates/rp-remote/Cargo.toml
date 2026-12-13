@@ -28,6 +28,7 @@ eframe = { version = "0.31", default-features = false, features = ["glow", "defa
 
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "android-native-activity"] }
+jni = "0.22"
 winit = { version = "0.30", features = ["android-native-activity"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
