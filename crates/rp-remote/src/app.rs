@@ -1510,19 +1510,17 @@ impl RemoteApp {
         self.connection.host = host.trim().to_string();
         self.connection.port = port;
         self.code_entry = code_entry;
+        self.connection.code = self.code_entry.clone();
         if actions.connect {
             if self.connection.host.trim().is_empty() {
                 self.show_toast("Спершу виберіть комп'ютер у мережі", true);
             } else if self.code_entry.len() != 6 {
                 self.show_toast("Код доступу має складатися з 6 цифр", true);
             } else {
-                let connection = self.connection.clone();
-                self.begin_connect(
-                    connection.host,
-                    connection.port,
-                    connection.code,
-                    ctx.clone(),
-                );
+                let host = self.connection.host.clone();
+                let port = self.connection.port;
+                let code = self.code_entry.clone();
+                self.begin_connect(host, port, code, ctx.clone());
             }
             actions.connect = false;
         }
