@@ -80,10 +80,9 @@ mod android_support {
     /// cutout, in physical pixels.
     ///
     /// Android can draw the app edge-to-edge, so the status and navigation
-    /// bars are painted on top of the window instead of shrinking it.
-    /// `content_rect` tells whether the window already sits between the bars;
-    /// when it covers the display, `WindowInsets` supplies how much to pad
-    /// each edge.
+    /// bars are painted on top of the window instead of shrinking it.  The
+    /// insets are clipped against the decor view's real position and size, so
+    /// bars already outside the window do not add padding.
     pub fn safe_area() -> (i32, i32, i32, i32) {
         let Some(app) = APP.get() else {
             return (0, 0, 0, 0);
@@ -101,15 +100,14 @@ mod android_support {
                     )?
                     .i()?;
 
-                // NativeActivity places the window surface in this rectangle.
-                // When it covers the whole display the app is edge-to-edge and
-                // the system bars overlap it; when the rectangle is already
-                // inset, the system fitted the window between the bars and no
-                // extra padding must be added.
-                let content = app.content_rect();
-                if content.right <= content.left || content.bottom <= content.top {
-                    return Ok(None);
-                }
+                // NativeActivity can draw the app edge-to-edge, so the status
+                // and navigation bars are painted on top of the window.  Find
+                // where the window surface actually sits on the display: the
+                // decor view matches the native surface, including its position
+                // and size.  `content_rect` cannot be used for this because on
+                // some Android versions it describes a layout area (for example
+                // below a legacy action bar) that does not match the surface
+                // winit renders into, which used to erase the real top inset.
 
                 let raw_activity = app.activity_as_ptr() as jni::sys::jobject;
                 // SAFETY: activity_as_ptr returns a JNI global reference
@@ -141,7 +139,7 @@ mod android_support {
                 }
 
                 // The display size is needed to tell how much of a system bar
-                // lies outside the content rectangle.
+                // lies outside the window surface.
                 let window_manager = env
                     .call_method(
                         activity.as_ref(),
@@ -246,15 +244,37 @@ mod android_support {
                     (left, top, right, bottom)
                 };
 
-                // Subtract the part of the window that already sits inside
-                // the bars. For an edge-to-edge window the content rectangle
-                // starts at the display edge, so this returns the full insets;
-                // for a fitted window it returns zero.
-                let space_after = (real_width - content.right).max(0);
-                let space_below = (real_height - content.bottom).max(0);
+                // Clip the system-bar insets against the window's actual screen
+                // rectangle.  Bars already outside the window need no padding.
+                let location = env.new_int_array(2)?;
+                env.call_method(
+                    &decor,
+                    jni_str!("getLocationOnScreen"),
+                    jni_sig!("([I)V"),
+                    &[JValue::Object(&location)],
+                )?;
+                let mut location_values = [0i32; 2];
+                env.get_int_array_region(&location, 0, &mut location_values)?;
+                let decor_width = env
+                    .call_method(&decor, jni_str!("getWidth"), jni_sig!("()I"), &[])?
+                    .i()?;
+                let decor_height = env
+                    .call_method(&decor, jni_str!("getHeight"), jni_sig!("()I"), &[])?
+                    .i()?;
+                if decor_width <= 0 || decor_height <= 0 {
+                    return Ok(None);
+                }
+
+                let window_left = location_values[0].max(0);
+                let window_top = location_values[1].max(0);
+                let window_right = location_values[0].saturating_add(decor_width);
+                let window_bottom = location_values[1].saturating_add(decor_height);
+                let space_after = (real_width - window_right).max(0);
+                let space_below = (real_height - window_bottom).max(0);
+
                 Ok(Some((
-                    (left - content.left.max(0)).max(0),
-                    (top - content.top.max(0)).max(0),
+                    (left - window_left).max(0),
+                    (top - window_top).max(0),
                     (right - space_after).max(0),
                     (bottom - space_below).max(0),
                 )))

@@ -35,7 +35,7 @@ RustProjector має вбудований пульт для телефона. К
 
 ### Android
 
-1. Завантажте APK `RustProjectorRemote-v0.6.0-android.apk` з [останнього релізу](https://github.com/Latte-Night-Studio/RustProjector/releases/latest).
+1. Завантажте APK `RustProjectorRemote-v0.6.1-android.apk` з [останнього релізу](https://github.com/Latte-Night-Studio/RustProjector/releases/latest).
 2. Відкрийте файл на телефоні та дозвольте встановлення з цього джерела (Android попередить, що застосунок встановлюється не з Play Market).
 3. Відкрийте **RustProjector Remote**. Застосунок знайде комп'ютер автоматично; якщо його не видно, введіть адресу та порт вручну.
 4. Введіть шестизначний код доступу. Успішне підключення запам'ятовується, тому наступного разу достатньо відкрити застосунок.
@@ -101,7 +101,7 @@ The application binary is written to `target/release/rustprojector.exe`.
 To build the installer, download [NSIS 3.11](https://nsis.sourceforge.io/Download) (portable zip is enough) and run:
 
 ```powershell
-.\installer\build-installer.ps1 -Version 0.6.0 -NsisDir C:\Tools\nsis-3.11
+.\installer\build-installer.ps1 -Version 0.6.1 -NsisDir C:\Tools\nsis-3.11
 ```
 
 The installer and its SHA-256 file are written to `dist\`. The script accepts `-SourceExe` and `-OutputDir` for custom builds.
