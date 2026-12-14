@@ -2,6 +2,7 @@
 
 use crate::project::{ImageCache, Presentation, Projected};
 use crate::remote::RemoteService;
+use crate::settings_ui::SettingsPage;
 use crate::songs_ui;
 use crate::ui_theme;
 use crate::widgets;
@@ -64,6 +65,8 @@ pub struct App {
     pub theme_infos: Vec<ThemeInfo>,
     pub theme: Theme,
     pub tab: Tab,
+    pub settings_page: SettingsPage,
+    pub settings_search: String,
 
     pub status: String,
     pub error: Option<String>,
@@ -162,6 +165,8 @@ impl App {
             theme_infos: Vec::new(),
             theme,
             tab: Tab::Songs,
+            settings_page: SettingsPage::General,
+            settings_search: String::new(),
             status: String::new(),
             error: None,
             about_open: false,
@@ -706,6 +711,7 @@ impl App {
                             .corner_radius(6);
                             if ui.add(button).clicked() {
                                 self.tab = Tab::Settings;
+                                self.settings_page = SettingsPage::Updates;
                             }
                         } else if ui.button("Перевірити оновлення").clicked() {
                             self.update.check_now();
@@ -1161,12 +1167,20 @@ impl eframe::App for App {
         self.top_bar(ctx);
         self.update_bar(ctx);
         self.status_bar(ctx);
+        if self.tab == Tab::Settings {
+            self.settings_sidebar(ctx);
+        }
 
+        let content_margin = if self.tab == Tab::Settings {
+            egui::Margin::symmetric(28, 18)
+        } else {
+            egui::Margin::same(14)
+        };
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(egui::Margin::same(14)),
+                    .inner_margin(content_margin),
             )
             .show(ctx, |ui| match self.tab {
                 Tab::Songs => self.songs_tab(ui),
@@ -1211,5 +1225,6 @@ fn install_fonts(ctx: &egui::Context) {
             break;
         }
     }
+    crate::icons::add_to(&mut fonts);
     ctx.set_fonts(fonts);
 }

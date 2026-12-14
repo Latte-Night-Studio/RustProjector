@@ -36,6 +36,33 @@ pub fn on_accent(visuals: &Visuals) -> Color32 {
     }
 }
 
+/// The Fluent accent suitable for the active theme.
+pub fn accent(visuals: &Visuals) -> Color32 {
+    if visuals.dark_mode {
+        ACCENT_DARK
+    } else {
+        ACCENT
+    }
+}
+
+/// Background of the selected row in the settings navigation.
+pub fn sidebar_selected(visuals: &Visuals) -> Color32 {
+    if visuals.dark_mode {
+        Color32::from_rgb(58, 58, 58)
+    } else {
+        Color32::from_rgb(234, 234, 234)
+    }
+}
+
+/// Background of a hovered settings navigation row.
+pub fn sidebar_hover(visuals: &Visuals) -> Color32 {
+    if visuals.dark_mode {
+        Color32::from_rgb(45, 45, 45)
+    } else {
+        Color32::from_rgb(240, 240, 240)
+    }
+}
+
 /// The surface colour used by the application header and status bar.
 pub fn chrome_fill(visuals: &Visuals) -> Color32 {
     if visuals.dark_mode {

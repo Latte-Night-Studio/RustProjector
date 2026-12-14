@@ -5,6 +5,7 @@
 mod announcements_ui;
 mod app;
 mod bible_ui;
+mod icons;
 mod media_ui;
 mod presentation_import;
 mod project;
