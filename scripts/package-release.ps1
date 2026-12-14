@@ -5,10 +5,10 @@
 # so keep that layout when changing this script.
 #
 # Example:
-#   .\scripts\package-release.ps1 -Version 0.5.2
+#   .\scripts\package-release.ps1 -Version 0.5.3
 
 param(
-    [string]$Version = "0.5.2",
+    [string]$Version = "0.5.3",
     [string]$SourceExe = "",
     [string]$OutputDir = ""
 )

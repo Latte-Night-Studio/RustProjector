@@ -27,6 +27,7 @@ mod android_support {
 
     static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
     static APP: OnceLock<AndroidApp> = OnceLock::new();
+    static SDK_VERSION: OnceLock<i32> = OnceLock::new();
 
     pub fn data_dir() -> Option<PathBuf> {
         DATA_DIR.get().cloned()
@@ -48,16 +49,41 @@ mod android_support {
         )
     }
 
+    pub fn sdk_version() -> Option<i32> {
+        if let Some(sdk) = SDK_VERSION.get() {
+            return Some(*sdk);
+        }
+        let app = APP.get()?;
+        // SAFETY: `vm_as_ptr` exposes the JavaVM that owns this process, and
+        // the AndroidApp handle is kept alive in `APP`.
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+        let sdk = vm
+            .attach_current_thread(|env| -> jni::errors::Result<i32> {
+                let result = env
+                    .get_static_field(
+                        jni_str!("android/os/Build$VERSION"),
+                        jni_str!("SDK_INT"),
+                        jni_sig!("I"),
+                    )
+                    .and_then(|value| value.i());
+                if result.is_err() {
+                    env.exception_clear();
+                }
+                result
+            })
+            .ok()?;
+        let _ = SDK_VERSION.set(sdk);
+        Some(sdk)
+    }
+
     /// Window insets reserved by the status bar, navigation bar and display
     /// cutout, in physical pixels.
     ///
-    /// Android 15 draws apps targeting SDK 35 edge-to-edge, which means the
-    /// system bars are painted on top of the native window instead of shrinking
-    /// it.  `AndroidApp::content_rect` cannot help here because NativeActivity
-    /// reports the full content view; the real insets come from `WindowInsets`.
-    /// The window is only padded when it really covers the whole display, so
-    /// older releases and multi-window modes that already fit the content
-    /// between the bars are left untouched.
+    /// Android can draw the app edge-to-edge, so the status and navigation
+    /// bars are painted on top of the window instead of shrinking it.
+    /// `content_rect` tells whether the window already sits between the bars;
+    /// when it covers the display, `WindowInsets` supplies how much to pad
+    /// each edge.
     pub fn safe_area() -> (i32, i32, i32, i32) {
         let Some(app) = APP.get() else {
             return (0, 0, 0, 0);
@@ -74,7 +100,14 @@ mod android_support {
                         jni_sig!("I"),
                     )?
                     .i()?;
-                if sdk < 35 {
+
+                // NativeActivity places the window surface in this rectangle.
+                // When it covers the whole display the app is edge-to-edge and
+                // the system bars overlap it; when the rectangle is already
+                // inset, the system fitted the window between the bars and no
+                // extra padding must be added.
+                let content = app.content_rect();
+                if content.right <= content.left || content.bottom <= content.top {
                     return Ok(None);
                 }
 
@@ -107,9 +140,8 @@ mod android_support {
                     return Ok(None);
                 }
 
-                // Only edge-to-edge windows cover the full display.  If the
-                // system already fitted the window between the bars, adding
-                // their height here would leave a double gap.
+                // The display size is needed to tell how much of a system bar
+                // lies outside the content rectangle.
                 let window_manager = env
                     .call_method(
                         activity.as_ref(),
@@ -140,13 +172,7 @@ mod android_support {
                 let real_height = env
                     .get_field(&real_size, jni_str!("y"), jni_sig!("I"))?
                     .i()?;
-                let decor_width = env
-                    .call_method(&decor, jni_str!("getWidth"), jni_sig!("()I"), &[])?
-                    .i()?;
-                let decor_height = env
-                    .call_method(&decor, jni_str!("getHeight"), jni_sig!("()I"), &[])?
-                    .i()?;
-                if decor_width + 4 < real_width || decor_height + 4 < real_height {
+                if real_width <= 0 || real_height <= 0 {
                     return Ok(None);
                 }
 
@@ -162,26 +188,75 @@ mod android_support {
                     return Ok(None);
                 }
 
-                let values = env
-                    .call_method(
-                        &insets,
-                        jni_str!("getInsets"),
-                        jni_sig!("(I)Landroid/graphics/Insets;"),
-                        &[JValue::Int(SYSTEM_BARS_OR_CUTOUT)],
-                    )?
-                    .l()?;
-                if values.is_null() {
-                    return Ok(None);
-                }
-
-                let mut read = |name| -> jni::errors::Result<i32> {
-                    env.get_field(&values, name, jni_sig!("I"))?.i()
+                let (left, top, right, bottom) = if sdk >= 30 {
+                    let values = env
+                        .call_method(
+                            &insets,
+                            jni_str!("getInsets"),
+                            jni_sig!("(I)Landroid/graphics/Insets;"),
+                            &[JValue::Int(SYSTEM_BARS_OR_CUTOUT)],
+                        )?
+                        .l()?;
+                    if values.is_null() {
+                        return Ok(None);
+                    }
+                    let left = env
+                        .get_field(&values, jni_str!("left"), jni_sig!("I"))?
+                        .i()?;
+                    let top = env
+                        .get_field(&values, jni_str!("top"), jni_sig!("I"))?
+                        .i()?;
+                    let right = env
+                        .get_field(&values, jni_str!("right"), jni_sig!("I"))?
+                        .i()?;
+                    let bottom = env
+                        .get_field(&values, jni_str!("bottom"), jni_sig!("I"))?
+                        .i()?;
+                    (left, top, right, bottom)
+                } else {
+                    // `getInsets` needs API 30; the stable-inset getters work
+                    // on every supported Android release.
+                    let left = env
+                        .call_method(
+                            &insets,
+                            jni_str!("getStableInsetLeft"),
+                            jni_sig!("()I"),
+                            &[],
+                        )?
+                        .i()?;
+                    let top = env
+                        .call_method(&insets, jni_str!("getStableInsetTop"), jni_sig!("()I"), &[])?
+                        .i()?;
+                    let right = env
+                        .call_method(
+                            &insets,
+                            jni_str!("getStableInsetRight"),
+                            jni_sig!("()I"),
+                            &[],
+                        )?
+                        .i()?;
+                    let bottom = env
+                        .call_method(
+                            &insets,
+                            jni_str!("getStableInsetBottom"),
+                            jni_sig!("()I"),
+                            &[],
+                        )?
+                        .i()?;
+                    (left, top, right, bottom)
                 };
+
+                // Subtract the part of the window that already sits inside
+                // the bars. For an edge-to-edge window the content rectangle
+                // starts at the display edge, so this returns the full insets;
+                // for a fitted window it returns zero.
+                let space_after = (real_width - content.right).max(0);
+                let space_below = (real_height - content.bottom).max(0);
                 Ok(Some((
-                    read(jni_str!("left"))?,
-                    read(jni_str!("top"))?,
-                    read(jni_str!("right"))?,
-                    read(jni_str!("bottom"))?,
+                    (left - content.left.max(0)).max(0),
+                    (top - content.top.max(0)).max(0),
+                    (right - space_after).max(0),
+                    (bottom - space_below).max(0),
                 )))
             })();
 
@@ -208,6 +283,18 @@ pub(crate) fn safe_area_insets() -> (i32, i32, i32, i32) {
 #[cfg(not(target_os = "android"))]
 pub(crate) fn safe_area_insets() -> (i32, i32, i32, i32) {
     (0, 0, 0, 0)
+}
+
+/// Android API level of the device, or `None` on desktop. Shown in the
+/// connection footer so builds can be identified when testing on a phone.
+#[cfg(target_os = "android")]
+pub(crate) fn android_sdk_version() -> Option<i32> {
+    android_support::sdk_version()
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn android_sdk_version() -> Option<i32> {
+    None
 }
 
 #[cfg(target_os = "android")]

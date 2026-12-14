@@ -814,6 +814,17 @@ impl RemoteApp {
                 }
             });
         });
+        let android = crate::android_sdk_version()
+            .map(|sdk| format!(" · Android {sdk}"))
+            .unwrap_or_default();
+        ui.label(
+            RichText::new(format!(
+                "RustProjector Remote {}{android}",
+                env!("CARGO_PKG_VERSION")
+            ))
+            .size(10.0)
+            .color(theme::muted(&visuals)),
+        );
 
         self.apply_actions(actions, ctx);
     }
@@ -1535,9 +1546,12 @@ impl RemoteApp {
                         });
                         ui.add_space(20.0);
                         ui.vertical_centered(|ui| {
+                            let android = crate::android_sdk_version()
+                                .map(|sdk| format!(" · Android {sdk}"))
+                                .unwrap_or_default();
                             ui.label(
                                 RichText::new(format!(
-                                    "RustProjector Remote {}",
+                                    "RustProjector Remote {}{android}",
                                     env!("CARGO_PKG_VERSION")
                                 ))
                                 .size(11.0)
