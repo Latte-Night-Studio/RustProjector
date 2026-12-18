@@ -23,6 +23,7 @@ const SIDEBAR_MIN_WINDOW: f32 = 860.0;
 pub enum SettingsPage {
     General,
     Display,
+    Themes,
     Bible,
     Slides,
     Remote,
@@ -32,9 +33,10 @@ pub enum SettingsPage {
 
 impl SettingsPage {
     /// Categories in the order shown in the sidebar.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Display,
+        Self::Themes,
         Self::Bible,
         Self::Slides,
         Self::Remote,
@@ -46,6 +48,7 @@ impl SettingsPage {
         match self {
             Self::General => "Загальні",
             Self::Display => "Дисплей",
+            Self::Themes => "Теми",
             Self::Bible => "Біблія",
             Self::Slides => "Слайди",
             Self::Remote => "Пульт",
@@ -58,6 +61,7 @@ impl SettingsPage {
         match self {
             Self::General => "Основні параметри застосунку та тема проєкції.",
             Self::Display => "Вибір екранів, поведінка вікна проєктора та елементи керування.",
+            Self::Themes => "Оформлення тексту, фонів і підписів для кожного дисплея.",
             Self::Bible => "Переклади, які використовуються для проєкції та пошуку.",
             Self::Slides => "Як зображення вписуються у слайди та змінюють розмір.",
             Self::Remote => "Керування проєкцією з телефона Android або iPhone.",
@@ -70,6 +74,7 @@ impl SettingsPage {
         match self {
             Self::General => icons::SETTINGS,
             Self::Display => icons::DISPLAY,
+            Self::Themes => icons::COLOR,
             Self::Bible => icons::LIBRARY,
             Self::Slides => icons::SLIDESHOW,
             Self::Remote => icons::PHONE,
@@ -90,6 +95,7 @@ impl SettingsPage {
             Self::Display => {
                 "дисплей екран монітор проєктор поверх вікон прозорість елементи керування"
             }
+            Self::Themes => "теми тема оформлення слайдів фон шрифт колір підпис дисплей",
             Self::Bible => "біблія версії переклад основна додаткова третя оператор",
             Self::Slides => {
                 "слайди зображення вписування розтягнути заповнити розмір ширина висота"
@@ -142,39 +148,35 @@ impl App {
             });
 
         ui.add_space(12.0);
-        ui.spacing_mut().item_spacing.y = 2.0;
+        egui::ScrollArea::vertical()
+            .id_salt("settings-nav")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
 
-        let mut selected = None;
-        let mut any_match = false;
-        for page in SettingsPage::ALL {
-            if !page.matches(&self.settings_search) {
-                continue;
-            }
-            any_match = true;
-            if nav_row(ui, page, self.settings_page == page).clicked() {
-                selected = Some(page);
-            }
-        }
-        if let Some(page) = selected {
-            self.settings_page = page;
-        }
-        if !any_match {
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new("Нічого не знайдено")
-                    .size(12.0)
-                    .color(visuals.weak_text_color()),
-            );
-        }
-
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(format!("RustProjector v{}", rp_core::APP_VERSION))
-                    .size(10.5)
-                    .color(visuals.weak_text_color()),
-            );
-        });
+                let mut selected = None;
+                let mut any_match = false;
+                for page in SettingsPage::ALL {
+                    if !page.matches(&self.settings_search) {
+                        continue;
+                    }
+                    any_match = true;
+                    if nav_row(ui, page, self.settings_page == page).clicked() {
+                        selected = Some(page);
+                    }
+                }
+                if let Some(page) = selected {
+                    self.settings_page = page;
+                }
+                if !any_match {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Нічого не знайдено")
+                            .size(12.0)
+                            .color(visuals.weak_text_color()),
+                    );
+                }
+            });
     }
 
     pub fn settings_tab(&mut self, ui: &mut Ui) {
@@ -205,22 +207,33 @@ impl App {
             ui.label(RichText::new("Налаштування").size(24.0));
             ui.label(RichText::new("›").size(18.0).weak());
             ui.label(RichText::new(page.title()).size(24.0).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(widgets::accent_button("Зберегти", &visuals))
-                    .on_hover_text("Записати всі зміни до бази даних")
-                    .clicked()
-                {
-                    save = true;
-                }
-                if ui
-                    .add(egui::Button::new(RichText::new("↺ Відхилити").size(12.5)).frame(false))
-                    .on_hover_text("Повернутися до останніх збережених налаштувань")
-                    .clicked()
-                {
-                    reload = true;
-                }
-            });
+            let editable = matches!(
+                page,
+                SettingsPage::General
+                    | SettingsPage::Display
+                    | SettingsPage::Bible
+                    | SettingsPage::Slides
+            );
+            if editable {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(widgets::accent_button("Зберегти", &visuals))
+                        .on_hover_text("Записати всі зміни до бази даних")
+                        .clicked()
+                    {
+                        save = true;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("↺ Відхилити").size(12.5)).frame(false),
+                        )
+                        .on_hover_text("Повернутися до останніх збережених налаштувань")
+                        .clicked()
+                    {
+                        reload = true;
+                    }
+                });
+            }
         });
         ui.label(
             RichText::new(page.description())
@@ -229,26 +242,31 @@ impl App {
         );
         ui.add_space(16.0);
 
-        egui::ScrollArea::vertical()
-            .id_salt(("settings-content", page))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                match page {
-                    SettingsPage::General => self.general_page(ui),
-                    SettingsPage::Display => self.display_page(ui),
-                    SettingsPage::Bible => self.bible_page(ui),
-                    SettingsPage::Slides => self.slides_page(ui),
-                    SettingsPage::Remote => self.remote_page(ui),
-                    SettingsPage::Updates => self.updates_page(
-                        ui,
-                        &mut check_update,
-                        &mut download_update,
-                        &mut install_update,
-                    ),
-                    SettingsPage::About => self.about_page(ui),
-                }
-                ui.add_space(12.0);
-            });
+        if page == SettingsPage::Themes {
+            self.themes_page(ui);
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt(("settings-content", page))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    match page {
+                        SettingsPage::General => self.general_page(ui),
+                        SettingsPage::Display => self.display_page(ui),
+                        SettingsPage::Bible => self.bible_page(ui),
+                        SettingsPage::Slides => self.slides_page(ui),
+                        SettingsPage::Remote => self.remote_page(ui),
+                        SettingsPage::Updates => self.updates_page(
+                            ui,
+                            &mut check_update,
+                            &mut download_update,
+                            &mut install_update,
+                        ),
+                        SettingsPage::About => self.about_page(ui),
+                        SettingsPage::Themes => {}
+                    }
+                    ui.add_space(12.0);
+                });
+        }
 
         self.settings_page = page;
 

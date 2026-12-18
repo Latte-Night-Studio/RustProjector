@@ -1,5 +1,6 @@
 //! Application shell: shared state, menus, tabs and the projector viewport.
 
+use crate::icons::{self, Icon};
 use crate::project::{ImageCache, Presentation, Projected};
 use crate::remote::RemoteService;
 use crate::settings_ui::SettingsPage;
@@ -21,8 +22,41 @@ pub enum Tab {
     Slideshows,
     Media,
     Schedule,
-    Themes,
     Settings,
+}
+
+/// Content tabs in the order shown in the application header.
+pub const CONTENT_TABS: [(Tab, Icon, &str, &str); 6] = [
+    (Tab::Songs, icons::MUSIC, "Пісні", "Ctrl+1"),
+    (Tab::Bible, icons::LIBRARY, "Біблія", "Ctrl+2"),
+    (Tab::Announcements, icons::MEGAPHONE, "Оголошення", "Ctrl+3"),
+    (Tab::Slideshows, icons::SLIDESHOW, "Слайд-шоу", "Ctrl+4"),
+    (Tab::Media, icons::PHOTO, "Медіа", "Ctrl+5"),
+    (Tab::Schedule, icons::CALENDAR, "Розклад", "Ctrl+6"),
+];
+
+impl Tab {
+    fn next(self) -> Self {
+        match self {
+            Self::Songs => Self::Bible,
+            Self::Bible => Self::Announcements,
+            Self::Announcements => Self::Slideshows,
+            Self::Slideshows => Self::Media,
+            Self::Media => Self::Schedule,
+            Self::Schedule | Self::Settings => Self::Songs,
+        }
+    }
+
+    fn previous(self) -> Self {
+        match self {
+            Self::Songs | Self::Settings => Self::Schedule,
+            Self::Bible => Self::Songs,
+            Self::Announcements => Self::Bible,
+            Self::Slideshows => Self::Announcements,
+            Self::Media => Self::Slideshows,
+            Self::Schedule => Self::Media,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,6 +167,8 @@ pub struct App {
     pub monitors: Vec<(i32, i32, i32, i32)>,
     pub update: crate::updater::UpdateState,
     last_dark: bool,
+    tab_scroll: Option<f32>,
+    tabs_overflow: bool,
 }
 
 impl App {
@@ -224,6 +260,8 @@ impl App {
             monitors: widgets::monitor_rects(),
             update: crate::updater::UpdateState::default(),
             last_dark,
+            tab_scroll: None,
+            tabs_overflow: false,
         };
         app.reload_all();
         app.update.check_at_startup();
@@ -613,51 +651,43 @@ impl App {
         let chrome = ui_theme::chrome_fill(&visuals);
         let card = ui_theme::card_fill(&visuals);
         let border = ui_theme::card_stroke(&visuals);
-        let accent = if visuals.dark_mode {
-            ui_theme::ACCENT_DARK
-        } else {
-            ui_theme::ACCENT
-        };
-        let on_accent = ui_theme::on_accent(&visuals);
+        let accent = ui_theme::accent(&visuals);
 
         egui::TopBottomPanel::top("menu")
             .frame(
                 egui::Frame::new()
                     .fill(chrome)
-                    .inner_margin(egui::Margin::symmetric(12, 8)),
+                    .inner_margin(egui::Margin::symmetric(12, 6)),
             )
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let (mark, _) =
-                        ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(mark, egui::CornerRadius::same(8), accent);
-                    ui.painter().text(
-                        mark.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "R",
-                        egui::FontId::proportional(17.0),
-                        on_accent,
-                    );
-                    ui.add_space(2.0);
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new("RustProjector").size(15.0).strong());
-                        ui.label(
-                            egui::RichText::new(format!("v{}", rp_core::APP_VERSION))
-                                .size(10.5)
-                                .weak(),
-                        );
-                    });
-                    ui.add_space(10.0);
+                egui::menu::bar(ui, |ui| {
+                    ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
+                    let style = ui.style_mut();
+                    style.visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+                    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                    style.visuals.widgets.hovered.weak_bg_fill = ui_theme::sidebar_hover(&visuals);
+                    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+                    style.visuals.widgets.active.weak_bg_fill = ui_theme::sidebar_hover(&visuals);
+                    style.visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
+                    style.visuals.widgets.open.weak_bg_fill = ui_theme::sidebar_selected(&visuals);
+                    style.visuals.widgets.open.bg_stroke = egui::Stroke::NONE;
+
                     ui.menu_button("Файл", |ui| {
-                        if ui.button("Імпортувати збірник...").clicked() {
+                        ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.set_min_width(280.0);
+                        if ui
+                            .add(egui::Button::new("Імпортувати збірник…").shortcut_text("Ctrl+O"))
+                            .clicked()
+                        {
                             ui.close_menu();
                             self.import_songbook_dialog();
                         }
                         if ui
                             .add_enabled(
                                 self.songbook_filter > 0,
-                                egui::Button::new("Експортувати вибраний збірник..."),
+                                egui::Button::new("Експортувати вибраний збірник…")
+                                    .shortcut_text("Ctrl+Shift+O"),
                             )
                             .on_disabled_hover_text(
                                 "Виберіть збірник у вкладці «Пісні», щоб експортувати його",
@@ -668,111 +698,118 @@ impl App {
                             self.export_songbook_dialog(self.songbook_filter);
                         }
                         ui.separator();
-                        if ui.button("Імпортувати Біблію...").clicked() {
+                        if ui.button("Імпортувати Біблію…").clicked() {
                             ui.close_menu();
                             self.import_bible_dialog();
                         }
                         ui.separator();
-                        if ui.button("Імпортувати теми...").clicked() {
+                        if ui.button("Імпортувати теми…").clicked() {
                             ui.close_menu();
                             self.import_themes_dialog();
                         }
-                        if ui.button("Експортувати всі теми...").clicked() {
+                        if ui.button("Експортувати всі теми…").clicked() {
                             ui.close_menu();
                             self.export_themes_dialog();
                         }
                         ui.separator();
-                        if ui.button("Відкрити розклад...").clicked() {
+                        if ui.button("Відкрити розклад…").clicked() {
                             ui.close_menu();
                             self.open_schedule_dialog();
                         }
-                        if ui.button("Зберегти розклад...").clicked() {
+                        if ui.button("Зберегти розклад…").clicked() {
                             ui.close_menu();
                             self.save_schedule_dialog();
                         }
                         ui.separator();
-                        if ui.button("Вихід").clicked() {
+                        if ui
+                            .add(egui::Button::new("Вихід").shortcut_text("Ctrl+Q"))
+                            .clicked()
+                        {
                             ctx.send_viewport_cmd(ViewportCommand::Close);
                         }
                     });
                     ui.menu_button("Довідка", |ui| {
-                        if ui.button("Про RustProjector").clicked() {
+                        ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.set_min_width(250.0);
+                        if ui
+                            .add(egui::Button::new("Про RustProjector").shortcut_text("F1"))
+                            .clicked()
+                        {
                             self.about_open = true;
                             ui.close_menu();
                         }
+                        if ui.button("Сторінка проєкту на GitHub").clicked() {
+                            ui.close_menu();
+                            widgets::open_external(
+                                "https://github.com/Latte-Night-Studio/RustProjector",
+                            );
+                        }
                     });
+
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if self.update.info.is_some() {
-                            let button = egui::Button::new(
-                                egui::RichText::new("Доступне оновлення").color(on_accent),
-                            )
-                            .fill(accent)
-                            .stroke(egui::Stroke::NONE)
-                            .corner_radius(6);
-                            if ui.add(button).clicked() {
-                                self.tab = Tab::Settings;
-                                self.settings_page = SettingsPage::Updates;
-                            }
-                        } else if ui.button("Перевірити оновлення").clicked() {
-                            self.update.check_now();
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let settings = widgets::header_icon_button(
+                            ui,
+                            icons::SETTINGS,
+                            "Налаштування (Ctrl+,)",
+                            self.tab == Tab::Settings,
+                            None,
+                        );
+                        if settings.clicked() {
+                            self.tab = Tab::Settings;
+                        }
+
+                        let update_hint = match &self.update.info {
+                            Some(info) => format!(
+                                "Доступне оновлення v{} — відкрити «Оновлення»",
+                                info.version
+                            ),
+                            None => "Оновлення — відкрити «Налаштування → Оновлення»".to_owned(),
+                        };
+                        let update_badge = if self.update.info.is_some() {
+                            Some(accent)
+                        } else {
+                            None
+                        };
+                        let update = widgets::header_icon_button(
+                            ui,
+                            icons::UPDATE,
+                            &update_hint,
+                            self.tab == Tab::Settings
+                                && self.settings_page == SettingsPage::Updates,
+                            update_badge,
+                        );
+                        if update.clicked() {
+                            self.tab = Tab::Settings;
+                            self.settings_page = SettingsPage::Updates;
                         }
                         if self.update.checking {
-                            ui.spinner();
+                            ui.add(egui::Spinner::new().size(13.0));
                         }
-                        let remote_label = if self.remote.is_running() {
-                            if self.remote.client_count > 0 {
-                                format!("📱 Пульт ({})", self.remote.client_count)
-                            } else {
-                                "📱 Пульт".to_string()
-                            }
-                        } else {
-                            "📱 Пульт".to_string()
-                        };
+
                         let remote_hint = if self.remote.is_running() {
-                            "Пульт увімкнено. Натисніть, щоб показати адресу та код для телефону."
+                            "Пульт увімкнено. Натисніть, щоб показати адресу та код для телефона."
                         } else {
                             "Керування проєкцією з Android або iPhone."
                         };
-                        if ui.button(remote_label).on_hover_text(remote_hint).clicked() {
+                        let remote = widgets::remote_chip(
+                            ui,
+                            self.remote.is_running(),
+                            self.remote.client_count,
+                            remote_hint,
+                        );
+                        if remote.clicked() {
                             self.remote_open = true;
                         }
-                        let db_name = self
-                            .db
-                            .path()
-                            .file_name()
-                            .map(|name| name.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "rustprojector.rpdb".into());
-                        ui.label(egui::RichText::new(db_name).small().weak())
-                            .on_hover_text(self.db.path().display().to_string());
                     });
                 });
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    for (tab, label) in [
-                        (Tab::Songs, "Пісні"),
-                        (Tab::Bible, "Біблія"),
-                        (Tab::Announcements, "Оголошення"),
-                        (Tab::Slideshows, "Слайд-шоу"),
-                        (Tab::Media, "Медіа"),
-                        (Tab::Schedule, "Розклад"),
-                        (Tab::Themes, "Теми"),
-                        (Tab::Settings, "Налаштування"),
-                    ] {
-                        if ui
-                            .selectable_label(
-                                self.tab == tab,
-                                egui::RichText::new(label).size(13.5),
-                            )
-                            .clicked()
-                        {
-                            self.tab = tab;
-                        }
-                    }
-                });
+                ui.add_space(4.0);
+                self.tab_strip(ui);
                 let rect = ui.max_rect();
                 ui.painter().hline(
                     egui::Rangef::new(rect.left() - 12.0, rect.right() + 12.0),
-                    rect.bottom() + 8.0,
+                    rect.bottom() + 6.0,
                     egui::Stroke::new(1.0_f32, border),
                 );
             });
@@ -793,9 +830,9 @@ impl App {
                         ui.horizontal_wrapped(|ui| {
                             if ui
                                 .button(if self.projector_open {
-                                    "📺 Проєктор увімкнено"
+                                    "Проєктор увімкнено"
                                 } else {
-                                    "📺 Запустити проєктор"
+                                    "Запустити проєктор"
                                 })
                                 .clicked()
                             {
@@ -849,6 +886,135 @@ impl App {
                         });
                     });
             });
+    }
+
+    fn tab_strip(&mut self, ui: &mut egui::Ui) {
+        let visuals = ui.style().visuals.clone();
+        let accent = ui_theme::accent(&visuals);
+        let mut scroll_left = false;
+        let mut scroll_right = false;
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if self.tabs_overflow
+                && widgets::header_icon_button(
+                    ui,
+                    icons::CHEVRON_LEFT,
+                    "Прокрутити вкладки ліворуч",
+                    false,
+                    None,
+                )
+                .clicked()
+            {
+                scroll_left = true;
+            }
+
+            let right_reserve = if self.tabs_overflow { 32.0 } else { 0.0 };
+            let mut area = egui::ScrollArea::horizontal()
+                .id_salt("main-tabs")
+                .auto_shrink([false, true])
+                .max_width((ui.available_width() - right_reserve).max(120.0))
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+            if let Some(offset) = self.tab_scroll.take() {
+                area = area.horizontal_scroll_offset(offset);
+            }
+            let output = area.show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.horizontal(|ui| {
+                    for (tab, icon, label, shortcut) in CONTENT_TABS {
+                        let response =
+                            widgets::tab_button(ui, icon, label, self.tab == tab, &visuals, accent);
+                        if response.clicked() {
+                            self.tab = tab;
+                        }
+                        response.on_hover_text(format!("{label} ({shortcut})"));
+                    }
+                });
+            });
+
+            let max_offset = (output.content_size.x - output.inner_rect.width()).max(0.0);
+            self.tabs_overflow = max_offset > 1.0;
+            if self.tabs_overflow
+                && widgets::header_icon_button(
+                    ui,
+                    icons::CHEVRON_RIGHT,
+                    "Прокрутити вкладки праворуч",
+                    false,
+                    None,
+                )
+                .clicked()
+            {
+                scroll_right = true;
+            }
+            if scroll_left {
+                self.tab_scroll = Some((output.state.offset.x - 220.0).clamp(0.0, max_offset));
+            } else if scroll_right {
+                self.tab_scroll = Some((output.state.offset.x + 220.0).clamp(0.0, max_offset));
+            }
+        });
+    }
+
+    /// Whether a dialog or editor is on screen, so global shortcuts must not
+    /// act on the page behind it.
+    fn any_dialog_open(&self) -> bool {
+        self.about_open
+            || self.remote_open
+            || self.song_editor.is_some()
+            || self.show_songbooks
+            || self.songbook_confirm_delete != 0
+            || self.songbook_edit.is_some()
+            || self.show_bible_manager
+            || self.bible_confirm_delete != 0
+            || self.announcement_editor.is_some()
+            || self.slideshow_draft.is_some()
+            || self.slideshow_confirm_delete
+            || self.presentation_job.is_some()
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input() || self.any_dialog_open() {
+            return;
+        }
+
+        if ctx
+            .input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::Tab))
+        {
+            self.tab = self.tab.previous();
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Tab)) {
+            self.tab = self.tab.next();
+        }
+
+        let keys = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+        ];
+        for (index, key) in keys.into_iter().enumerate() {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, key)) {
+                self.tab = CONTENT_TABS[index].0;
+            }
+        }
+
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Comma)) {
+            self.tab = Tab::Settings;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::F1)) {
+            self.about_open = true;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::O))
+        {
+            if self.songbook_filter > 0 {
+                self.export_songbook_dialog(self.songbook_filter);
+            }
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::O)) {
+            self.import_songbook_dialog();
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Q)) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
     }
 
     fn status_bar(&mut self, ctx: &egui::Context) {
@@ -1163,6 +1329,7 @@ impl eframe::App for App {
         }
         self.ensure_bible_session();
         self.ensure_slideshow_loaded();
+        self.handle_shortcuts(ctx);
 
         self.top_bar(ctx);
         self.update_bar(ctx);
@@ -1189,7 +1356,6 @@ impl eframe::App for App {
                 Tab::Slideshows => self.slideshows_tab(ui),
                 Tab::Media => self.media_tab(ui),
                 Tab::Schedule => self.schedule_tab(ui),
-                Tab::Themes => self.themes_tab(ui),
                 Tab::Settings => self.settings_tab(ui),
             });
 

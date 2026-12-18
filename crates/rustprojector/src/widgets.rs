@@ -1,5 +1,6 @@
 //! Small UI helpers and platform integration.
 
+use crate::icons::{self, Icon};
 use crate::ui_theme;
 use eframe::egui::{self, Button, ComboBox, DragValue, FontId, Frame, RichText, Ui};
 use rp_core::{FontSpec, RgbColor};
@@ -8,7 +9,15 @@ use rp_core::{FontSpec, RgbColor};
 pub fn color_edit(ui: &mut Ui, label: &str, color: &mut RgbColor) {
     ui.label(label);
     let mut rgb = [color.r, color.g, color.b];
-    if ui.color_edit_button_srgb(&mut rgb).changed() {
+    let response = ui.color_edit_button_srgb(&mut rgb);
+    // A white swatch is otherwise invisible on the light card background.
+    ui.painter().rect_stroke(
+        response.rect,
+        egui::CornerRadius::same(2),
+        egui::Stroke::new(1.0_f32, ui_theme::card_stroke(&ui.style().visuals)),
+        egui::StrokeKind::Inside,
+    );
+    if response.changed() {
         *color = RgbColor::new(rgb[0], rgb[1], rgb[2]);
     }
 }
@@ -187,6 +196,189 @@ pub fn dialog_footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         .show(ui, |ui| {
             ui.horizontal(|ui| add(ui));
         });
+}
+
+/// A flat 30 px icon button for the application header.
+pub fn header_icon_button(
+    ui: &mut Ui,
+    icon: Icon,
+    tooltip: &str,
+    active: bool,
+    badge: Option<egui::Color32>,
+) -> egui::Response {
+    let visuals = ui.style().visuals.clone();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+    if active {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(6),
+            ui_theme::sidebar_selected(&visuals),
+        );
+    } else if response.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(6),
+            ui_theme::sidebar_hover(&visuals),
+        );
+    }
+    let color = if active {
+        ui_theme::accent(&visuals)
+    } else if response.hovered() {
+        visuals.text_color()
+    } else {
+        visuals.weak_text_color()
+    };
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        icon.glyph(),
+        icon.font(16.0),
+        color,
+    );
+    if let Some(color) = badge {
+        ui.painter()
+            .circle_filled(egui::pos2(rect.right() - 6.0, rect.top() + 6.0), 3.0, color);
+    }
+    response
+        .on_hover_text(tooltip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The phone-remote status chip in the application header.
+pub fn remote_chip(ui: &mut Ui, running: bool, clients: usize, tooltip: &str) -> egui::Response {
+    let visuals = ui.style().visuals.clone();
+    let label = if clients > 0 {
+        format!("Пульт · {clients}")
+    } else {
+        "Пульт".to_owned()
+    };
+    let font = FontId::proportional(13.0);
+    let text_width = ui.fonts(|fonts| {
+        fonts
+            .layout_no_wrap(label.clone(), font.clone(), visuals.text_color())
+            .size()
+            .x
+    });
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(54.0 + text_width, 30.0), egui::Sense::click());
+    let fill = if response.hovered() {
+        ui_theme::sidebar_hover(&visuals)
+    } else {
+        ui_theme::card_fill(&visuals)
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(15), fill);
+    ui.painter().rect_stroke(
+        rect,
+        egui::CornerRadius::same(15),
+        egui::Stroke::new(1.0_f32, ui_theme::card_stroke(&visuals)),
+        egui::StrokeKind::Inside,
+    );
+
+    let dot = if running {
+        egui::Color32::from_rgb(16, 185, 129)
+    } else {
+        visuals.weak_text_color()
+    };
+    ui.painter()
+        .circle_filled(egui::pos2(rect.left() + 13.0, rect.center().y), 3.5, dot);
+    let foreground = if running {
+        visuals.text_color()
+    } else {
+        visuals.weak_text_color()
+    };
+    ui.painter().text(
+        egui::pos2(rect.left() + 27.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        icons::PHONE.glyph(),
+        icons::PHONE.font(14.0),
+        foreground,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 44.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        &label,
+        font,
+        foreground,
+    );
+    response
+        .on_hover_text(tooltip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A Fluent-style content tab with an icon and an accent underline.
+pub fn tab_button(
+    ui: &mut Ui,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+    visuals: &egui::Visuals,
+    accent: egui::Color32,
+) -> egui::Response {
+    let font = FontId::proportional(13.0);
+    let text_width = ui.fonts(|fonts| {
+        fonts
+            .layout_no_wrap(label.to_owned(), font.clone(), visuals.text_color())
+            .size()
+            .x
+    });
+    let padding = 10.0;
+    let icon_size = 15.0;
+    let gap = 7.0;
+    let width = padding * 2.0 + icon_size + gap + text_width;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 38.0), egui::Sense::click());
+    let hovered = response.hovered();
+
+    if hovered {
+        let hover_rect = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 1.0, rect.top() + 5.0),
+            egui::pos2(rect.right() - 1.0, rect.bottom() - 3.0),
+        );
+        ui.painter().rect_filled(
+            hover_rect,
+            egui::CornerRadius::same(6),
+            ui_theme::sidebar_hover(visuals),
+        );
+    }
+    if selected {
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + padding, rect.bottom() - 2.0),
+            egui::vec2(rect.width() - padding * 2.0, 2.0),
+        );
+        ui.painter()
+            .rect_filled(bar, egui::CornerRadius::same(1), accent);
+    }
+
+    let icon_color = if selected {
+        accent
+    } else if hovered {
+        visuals.text_color()
+    } else {
+        visuals.weak_text_color()
+    };
+    ui.painter().text(
+        egui::pos2(rect.left() + padding, rect.center().y - 1.0),
+        egui::Align2::LEFT_CENTER,
+        icon.glyph(),
+        icon.font(icon_size),
+        icon_color,
+    );
+    let label_color = if selected || hovered {
+        visuals.text_color()
+    } else {
+        visuals.weak_text_color()
+    };
+    ui.painter().text(
+        egui::pos2(
+            rect.left() + padding + icon_size + gap,
+            rect.center().y - 1.0,
+        ),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        label_color,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Monitor rectangles `(x, y, width, height)` ordered as Windows reports them.

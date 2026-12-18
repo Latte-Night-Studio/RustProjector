@@ -22,7 +22,7 @@ RustProjector — церковна програма проєкції для Wind
 ### Автоматичне оновлення
 
 - Під час кожного запуску програма перевіряє останній реліз на GitHub.
-- Коли доступна нова версія, унизу вікна з'являється смуга з кнопкою «Оновити». Оновлення також можна перевірити вручну на вкладці «Налаштування».
+- Коли доступна нова версія, унизу вікна з'являється смуга з кнопкою «Оновити». Оновлення також можна перевірити вручну: **Налаштування → Оновлення** (кнопка зі стрілкою у заголовку вікна).
 - Архів оновлення завантажується, перевіряється за SHA-256 із релізу, після чого програма перезапускається вже з новою версією.
 - Для встановлених версій оновлення не потребує прав адміністратора. Якщо програму запущено з теки, доступної лише для читання, буде запропоновано підвищення прав.
 - Під час оновлення з версії 0.2.x програма автоматично перейменовує виконуваний файл, ярлики та записи в реєстрі на RustProjector.
@@ -35,7 +35,7 @@ RustProjector має вбудований пульт для телефона. К
 
 ### Android
 
-1. Завантажте APK `RustProjectorRemote-v0.6.1-android.apk` з [останнього релізу](https://github.com/Latte-Night-Studio/RustProjector/releases/latest).
+1. Завантажте APK `RustProjectorRemote-v0.7.0-android.apk` з [останнього релізу](https://github.com/Latte-Night-Studio/RustProjector/releases/latest).
 2. Відкрийте файл на телефоні та дозвольте встановлення з цього джерела (Android попередить, що застосунок встановлюється не з Play Market).
 3. Відкрийте **RustProjector Remote**. Застосунок знайде комп'ютер автоматично; якщо його не видно, введіть адресу та порт вручну.
 4. Введіть шестизначний код доступу. Успішне підключення запам'ятовується, тому наступного разу достатньо відкрити застосунок.
@@ -58,7 +58,7 @@ RustProjector має вбудований пульт для телефона. К
 - **Slideshows** — image collections plus PowerPoint (`.pptx`, `.pptm`, `.ppsx`, `.ppsm`) and HTML/reveal.js decks rendered into slides, stored in the database with thumbnails and reordering.
 - **Media** — image and video library. Images are rendered by the projector; videos are opened in the system default player.
 - **Schedule** — a mixed service order of songs, Bible passages, announcements, slideshows and media, saved as `.rpschedule`.
-- **Themes** — separate settings for two display outputs, Bible/song/announcement/passive sections, `.rptheme` import and export.
+- **Themes** — in **Settings → Themes**: separate settings for two display outputs, Bible/song/announcement/passive sections, `.rptheme` import and export.
 - **Projection** — a separate fullscreen-capable window on the selected monitor with keyboard control (`←`, `→`/`Space`, `B`, `Esc`).
 - **Phone remote** — a built-in LAN server and a Rust Android app for controlling slides, songs, slideshows and Bible passages from a phone. The same codebase builds for iOS with Xcode.
 - **Polished dialogs** — song, songbook, Bible and slideshow management uses in-app modal dialogs with explicit selection, confirmation and keyboard-free operation.
@@ -101,7 +101,7 @@ The application binary is written to `target/release/rustprojector.exe`.
 To build the installer, download [NSIS 3.11](https://nsis.sourceforge.io/Download) (portable zip is enough) and run:
 
 ```powershell
-.\installer\build-installer.ps1 -Version 0.6.1 -NsisDir C:\Tools\nsis-3.11
+.\installer\build-installer.ps1 -Version 0.7.0 -NsisDir C:\Tools\nsis-3.11
 ```
 
 The installer and its SHA-256 file are written to `dist\`. The script accepts `-SourceExe` and `-OutputDir` for custom builds.
@@ -139,6 +139,18 @@ The signed release APK is written to `target\release\apk\RustProjectorRemote.apk
 to package the desktop `src/main.rs` binary. The `.signing\` directory is intentionally ignored by Git; back it up separately.
 
 The iOS static library target and Xcode setup are described in [`ios/README.md`](ios/README.md).
+
+## Keyboard shortcuts (application)
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+1` … `Ctrl+6` | Songs, Bible, Announcements, Slideshows, Media, Schedule |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous content tab |
+| `Ctrl+,` | Open Settings |
+| `F1` | About RustProjector |
+| `Ctrl+O` | Import a songbook |
+| `Ctrl+Shift+O` | Export the selected songbook |
+| `Ctrl+Q` | Quit |
 
 ## Keyboard shortcuts (projector window)
 
