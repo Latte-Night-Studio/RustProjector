@@ -4,6 +4,7 @@
 
 mod announcements_ui;
 mod app;
+mod bible_catalog;
 mod bible_ui;
 mod icons;
 mod media_ui;

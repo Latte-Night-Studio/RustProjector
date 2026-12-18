@@ -106,6 +106,24 @@ To build the installer, download [NSIS 3.11](https://nsis.sourceforge.io/Downloa
 
 The installer and its SHA-256 file are written to `dist\`. The script accepts `-SourceExe` and `-OutputDir` for custom builds.
 
+### Bible translations
+
+Bible translations can be downloaded directly in the application:
+
+1. Open **Bible → 🌐 Каталог перекладів...** (also available from **Керування версіями...**).
+2. Pick a translation, review the note about the rights holder and click **📥 Завантажити**.
+
+The app downloads the complete translation JSON once from [bolls.life](https://bolls.life), converts the HTML verse text to plain text and imports it as a native `.rpbible` version while the window stays responsive. Existing `.rpbible` files can still be imported from **Bible → 📥 Імпортувати Біблію...** or the version manager, and exported from the version manager. Translations stay in the local database; the catalog is a download source, not a license for redistribution. Use downloaded texts locally and check the publisher's terms before sharing; public-domain translations (for example UKRK, 1903) may be distributed freely.
+
+To generate a `.rpbible` file from the command line (for offline use), use the same data source:
+
+```powershell
+python scripts\bolls-bible-to-rpbible.py --list
+python scripts\bolls-bible-to-rpbible.py UKRK
+```
+
+The script writes `dist\bibles\<slug>.rpbible`. Check the translation's copyright and the publisher's terms before distributing a generated file.
+
 ### Android phone app
 
 You need JDK 17, the Android SDK with platform 35, build-tools 35 and NDK 27.2, plus `cargo-apk`:

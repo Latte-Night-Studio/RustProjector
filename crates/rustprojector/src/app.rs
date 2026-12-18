@@ -138,6 +138,7 @@ pub struct App {
     pub selected_bible_version: i64,
     pub bible_manage_search: String,
     pub bible_confirm_delete: i64,
+    pub bible_catalog: crate::bible_catalog::BibleCatalog,
 
     pub announcements: Vec<Announcement>,
     pub announcement_editor: Option<Announcement>,
@@ -237,6 +238,7 @@ impl App {
             selected_bible_version: 0,
             bible_manage_search: String::new(),
             bible_confirm_delete: 0,
+            bible_catalog: crate::bible_catalog::BibleCatalog::default(),
             announcements: Vec::new(),
             announcement_editor: None,
             slideshow_infos: Vec::new(),
@@ -702,6 +704,12 @@ impl App {
                             ui.close_menu();
                             self.import_bible_dialog();
                         }
+                        if ui.button("Каталог перекладів Біблії…").clicked()
+                        {
+                            ui.close_menu();
+                            self.bible_catalog.open = true;
+                            self.bible_catalog.ensure_loaded();
+                        }
                         ui.separator();
                         if ui.button("Імпортувати теми…").clicked() {
                             ui.close_menu();
@@ -964,6 +972,7 @@ impl App {
             || self.songbook_confirm_delete != 0
             || self.songbook_edit.is_some()
             || self.show_bible_manager
+            || self.bible_catalog.open
             || self.bible_confirm_delete != 0
             || self.announcement_editor.is_some()
             || self.slideshow_draft.is_some()
@@ -1318,6 +1327,28 @@ impl eframe::App for App {
         self.remote
             .update_snapshot(&self.presentation, self.projector_open);
         self.update.poll();
+        match self.bible_catalog.poll() {
+            Some(Ok(downloaded)) => {
+                self.bible_extra_sessions.clear();
+                self.reload_bible_versions();
+                self.bible_version_id = downloaded.version_id;
+                self.selected_bible_version = downloaded.version_id;
+                self.bible_confirm_delete = 0;
+                self.bible_session = None;
+                self.ensure_bible_session();
+                self.set_status(format!(
+                    "Біблію «{}» завантажено ({} віршів)",
+                    downloaded.name, downloaded.verses
+                ));
+            }
+            Some(Err(error)) => self.set_error("Не вдалося завантажити переклад Біблії", error),
+            None => {}
+        }
+        if self.bible_catalog.is_busy() {
+            // Keep the spinner moving while the translation is fetched and
+            // imported in the background.
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         self.poll_presentation_import(ctx);
         if self.update.checking
             || self.update.downloading
@@ -1363,6 +1394,7 @@ impl eframe::App for App {
         self.song_editor_window(ctx);
         self.slideshow_dialog(ctx);
         self.bible_manager_window(ctx);
+        self.bible_catalog_window(ctx);
         self.about_window(ctx);
         self.remote_window(ctx);
         self.projector_window(ctx);
