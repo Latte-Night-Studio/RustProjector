@@ -130,24 +130,14 @@ impl App {
     fn settings_nav(&mut self, ui: &mut Ui) {
         let visuals = ui.style().visuals.clone();
 
-        Frame::new()
-            .fill(visuals.faint_bg_color)
-            .stroke(Stroke::new(1.0_f32, ui_theme::card_stroke(&visuals)))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::symmetric(8, 5))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(icons::SEARCH.rich(14.0).color(visuals.weak_text_color()));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.settings_search)
-                            .hint_text("Знайти налаштування")
-                            .desired_width(ui.available_width())
-                            .frame(false),
-                    );
-                });
-            });
+        widgets::search_field(
+            ui,
+            &mut self.settings_search,
+            "Знайти налаштування",
+            ui.available_width(),
+        );
 
-        ui.add_space(12.0);
+        ui.add_space(ui_theme::SPACE_3);
         egui::ScrollArea::vertical()
             .id_salt("settings-nav")
             .auto_shrink([false, false])
@@ -169,12 +159,21 @@ impl App {
                     self.settings_page = page;
                 }
                 if !any_match {
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new("Нічого не знайдено")
-                            .size(12.0)
-                            .color(visuals.weak_text_color()),
-                    );
+                    ui.add_space(ui_theme::SPACE_4);
+                    ui.vertical_centered(|ui| {
+                        ui.label(icons::SEARCH.rich(22.0).color(visuals.weak_text_color()));
+                        ui.add_space(ui_theme::SPACE_1);
+                        ui.label(
+                            RichText::new("Нічого не знайдено")
+                                .size(13.0)
+                                .color(visuals.text_color()),
+                        );
+                        ui.label(
+                            RichText::new("Спробуйте інший запит")
+                                .size(ui_theme::CAPTION_SIZE)
+                                .color(visuals.weak_text_color()),
+                        );
+                    });
                 }
             });
     }
@@ -200,13 +199,17 @@ impl App {
                         }
                     });
                 });
-            ui.add_space(10.0);
+            ui.add_space(ui_theme::SPACE_2);
         }
 
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Налаштування").size(24.0));
-            ui.label(RichText::new("›").size(18.0).weak());
-            ui.label(RichText::new(page.title()).size(24.0).strong());
+        ui.label(
+            RichText::new("Налаштування")
+                .size(ui_theme::CAPTION_SIZE)
+                .strong()
+                .color(ui_theme::accent(&visuals)),
+        );
+        ui.add_space(2.0);
+        widgets::page_header(ui, page.title(), page.description(), |ui| {
             let editable = matches!(
                 page,
                 SettingsPage::General
@@ -215,32 +218,26 @@ impl App {
                     | SettingsPage::Slides
             );
             if editable {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add(widgets::accent_button("Зберегти", &visuals))
-                        .on_hover_text("Записати всі зміни до бази даних")
-                        .clicked()
-                    {
-                        save = true;
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("↺ Відхилити").size(12.5)).frame(false),
-                        )
-                        .on_hover_text("Повернутися до останніх збережених налаштувань")
-                        .clicked()
-                    {
-                        reload = true;
-                    }
-                });
+                if widgets::icon_button(ui, icons::SAVE, "Зберегти", widgets::ButtonKind::Primary)
+                    .on_hover_text("Записати всі зміни до бази даних")
+                    .clicked()
+                {
+                    save = true;
+                }
+                if widgets::icon_button(
+                    ui,
+                    icons::REFRESH,
+                    "Відхилити",
+                    widgets::ButtonKind::Subtle,
+                )
+                .on_hover_text("Повернутися до останніх збережених налаштувань")
+                .clicked()
+                {
+                    reload = true;
+                }
             }
         });
-        ui.label(
-            RichText::new(page.description())
-                .size(12.0)
-                .color(visuals.weak_text_color()),
-        );
-        ui.add_space(16.0);
+        ui.add_space(ui_theme::SPACE_4);
 
         if page == SettingsPage::Themes {
             self.themes_page(ui);
@@ -468,7 +465,14 @@ impl App {
                 "Оновити після підключення або від'єднання екрана.",
                 180.0,
                 |ui| {
-                    if ui.button("Оновити").clicked() {
+                    if widgets::icon_button(
+                        ui,
+                        icons::REFRESH,
+                        "Оновити",
+                        widgets::ButtonKind::Secondary,
+                    )
+                    .clicked()
+                    {
                         refresh = true;
                     }
                 },
@@ -637,9 +641,16 @@ impl App {
                 icons::PHONE,
                 "Дистанційне керування",
                 &status,
-                200.0,
+                250.0,
                 |ui| {
-                    if ui.button("Налаштувати пульт…").clicked() {
+                    if widgets::icon_button(
+                        ui,
+                        icons::SETTINGS,
+                        "Налаштувати пульт…",
+                        widgets::ButtonKind::Secondary,
+                    )
+                    .clicked()
+                    {
                         open_dialog = true;
                     }
                 },
@@ -699,9 +710,15 @@ impl App {
                 ),
                 170.0,
                 |ui| {
-                    if ui
-                        .add_enabled(!checking && !downloading, egui::Button::new("Перевірити"))
-                        .clicked()
+                    if widgets::icon_button_enabled(
+                        ui,
+                        icons::REFRESH,
+                        "Перевірити",
+                        widgets::ButtonKind::Secondary,
+                        !checking && !downloading,
+                    )
+                    .on_disabled_hover_text("Зачекайте завершення поточної операції")
+                    .clicked()
                     {
                         *check_update = true;
                     }
@@ -731,21 +748,41 @@ impl App {
                     icons::UPDATE,
                     &format!("Версія {}", info.version),
                     description,
-                    250.0,
+                    280.0,
                     |ui| {
                         if downloading {
                             ui.spinner();
                         } else if ready {
-                            if ui
-                                .add_enabled(can_install, egui::Button::new("Встановити"))
-                                .clicked()
+                            if widgets::icon_button_enabled(
+                                ui,
+                                icons::CHECK,
+                                "Встановити",
+                                widgets::ButtonKind::Primary,
+                                can_install,
+                            )
+                            .on_disabled_hover_text("Завантаження оновлення ще не завершено")
+                            .clicked()
                             {
                                 *install_update = true;
                             }
-                        } else if ui.button("Завантажити").clicked() {
+                        } else if widgets::icon_button(
+                            ui,
+                            icons::DOWNLOAD,
+                            "Завантажити",
+                            widgets::ButtonKind::Primary,
+                        )
+                        .clicked()
+                        {
                             *download_update = true;
                         }
-                        if ui.button("Відкрити реліз").clicked() {
+                        if widgets::icon_button(
+                            ui,
+                            icons::LINK,
+                            "Відкрити реліз",
+                            widgets::ButtonKind::Secondary,
+                        )
+                        .clicked()
+                        {
                             widgets::open_external(&info.page_url);
                         }
                     },
@@ -755,17 +792,16 @@ impl App {
                 }
             });
         } else if checked && !checking && error.is_none() {
-            settings_group(ui, "Оновлення", |card| {
-                card.text_row(
-                    icons::CHECK,
-                    "У вас найновіша версія",
-                    "Нових оновлень не знайдено.",
-                );
-            });
+            widgets::notice(
+                ui,
+                widgets::NoticeKind::Success,
+                "У вас найновіша версія RustProjector. Нових оновлень не знайдено.",
+            );
+            ui.add_space(ui_theme::SPACE_4);
         }
 
         if let Some(error) = error {
-            let color = ui.style().visuals.error_fg_color;
+            let color = ui_theme::danger(&ui.style().visuals);
             settings_group(ui, "Помилка оновлення", |card| {
                 card.text_row_colored(
                     icons::INFO,
@@ -811,9 +847,16 @@ impl App {
                 icons::LINK,
                 "GitHub",
                 "Вихідний код, релізи та повідомлення про проблеми.",
-                150.0,
+                170.0,
                 |ui| {
-                    if ui.button("Відкрити").clicked() {
+                    if widgets::icon_button(
+                        ui,
+                        icons::LINK,
+                        "Відкрити",
+                        widgets::ButtonKind::Secondary,
+                    )
+                    .clicked()
+                    {
                         widgets::open_external(
                             "https://github.com/Latte-Night-Studio/RustProjector",
                         );
@@ -823,8 +866,15 @@ impl App {
         });
 
         settings_group(ui, "Дані", |card| {
-            card.row(icons::FOLDER, "База даних", &db_path, 190.0, |ui| {
-                if ui.button("Відкрити теку").clicked() {
+            card.row(icons::FOLDER, "База даних", &db_path, 210.0, |ui| {
+                if widgets::icon_button(
+                    ui,
+                    icons::FOLDER_OPEN,
+                    "Відкрити теку",
+                    widgets::ButtonKind::Secondary,
+                )
+                .clicked()
+                {
                     open_folder = true;
                 }
             });
@@ -844,9 +894,16 @@ impl App {
                 icons::INFO,
                 "Про програму",
                 "Подробиці, подяки та ліцензія.",
-                200.0,
+                170.0,
                 |ui| {
-                    if ui.button("Відкрити").clicked() {
+                    if widgets::icon_button(
+                        ui,
+                        icons::INFO,
+                        "Відкрити",
+                        widgets::ButtonKind::Secondary,
+                    )
+                    .clicked()
+                    {
                         open_about = true;
                     }
                 },
@@ -865,17 +922,12 @@ impl App {
 /// One rounded group of setting rows, like a Win11 Settings card.
 fn settings_group(ui: &mut Ui, title: &str, add: impl FnOnce(&mut SettingsCard<'_>)) {
     let visuals = ui.style().visuals.clone();
-    ui.label(
-        RichText::new(title)
-            .size(12.5)
-            .strong()
-            .color(visuals.text_color()),
-    );
-    ui.add_space(6.0);
+    widgets::section_header(ui, title, "");
+    ui.add_space(ui_theme::SPACE_2);
     Frame::new()
         .fill(ui_theme::card_fill(&visuals))
         .stroke(Stroke::new(1.0_f32, ui_theme::card_stroke(&visuals)))
-        .corner_radius(CornerRadius::same(8))
+        .corner_radius(CornerRadius::same(ui_theme::RADIUS_LG))
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -887,7 +939,7 @@ fn settings_group(ui: &mut Ui, title: &str, add: impl FnOnce(&mut SettingsCard<'
             };
             add(&mut card);
         });
-    ui.add_space(18.0);
+    ui.add_space(ui_theme::SPACE_4);
 }
 
 /// Row builder for a settings card.
@@ -933,7 +985,7 @@ impl SettingsCard<'_> {
         self.divider();
         let visuals = self.ui.style().visuals.clone();
         Frame::new()
-            .inner_margin(Margin::symmetric(16, 11))
+            .inner_margin(Margin::symmetric(14, 10))
             .show(self.ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.set_min_height(34.0);
@@ -942,20 +994,26 @@ impl SettingsCard<'_> {
                         mark.center(),
                         egui::Align2::CENTER_CENTER,
                         icon.glyph(),
-                        icon.font(17.0),
-                        visuals.text_color(),
+                        icon.font(16.0),
+                        visuals.weak_text_color(),
                     );
-                    ui.add_space(10.0);
+                    ui.add_space(8.0);
 
                     let text_width = (ui.available_width() - control_width - 12.0).max(120.0);
                     ui.allocate_ui_with_layout(
-                        egui::vec2(text_width, 72.0),
+                        egui::vec2(text_width, 64.0),
                         Layout::top_down(Align::Min),
                         |ui| {
-                            ui.label(RichText::new(title).size(13.5).strong());
+                            ui.add_space(2.0);
+                            ui.label(
+                                RichText::new(title)
+                                    .size(ui_theme::BODY_SIZE)
+                                    .strong()
+                                    .color(visuals.text_color()),
+                            );
                             if !description.is_empty() {
                                 ui.add_space(1.0);
-                                let text = RichText::new(description).size(11.5);
+                                let text = RichText::new(description).size(ui_theme::CAPTION_SIZE);
                                 let text = match description_color {
                                     Some(color) => text.color(color),
                                     None => text.color(visuals.weak_text_color()),
@@ -984,7 +1042,7 @@ impl SettingsCard<'_> {
                 } else {
                     "Вимкнено"
                 })
-                .size(11.5)
+                .size(ui_theme::CAPTION_SIZE)
                 .color(weak),
             );
         });
@@ -1013,7 +1071,8 @@ fn nav_row(ui: &mut Ui, page: SettingsPage, selected: bool) -> Response {
         Color32::TRANSPARENT
     };
     if fill != Color32::TRANSPARENT {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(ui_theme::RADIUS_MD), fill);
     }
     if selected {
         let bar = egui::Rect::from_min_size(
@@ -1028,31 +1087,24 @@ fn nav_row(ui: &mut Ui, page: SettingsPage, selected: bool) -> Response {
         egui::Align2::LEFT_CENTER,
         page.icon().glyph(),
         page.icon().font(16.0),
-        accent,
+        if selected {
+            accent
+        } else {
+            visuals.weak_text_color()
+        },
     );
     ui.painter().text(
         egui::pos2(rect.left() + 44.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         page.title(),
-        FontId::proportional(13.5),
+        FontId::proportional(ui_theme::BODY_SIZE),
         visuals.text_color(),
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn page_chip(ui: &mut Ui, page: SettingsPage, selected: bool) -> Response {
-    let visuals = ui.style().visuals.clone();
-    let text = RichText::new(page.title()).size(13.0);
-    let text = if selected {
-        text.color(ui_theme::on_accent(&visuals))
-    } else {
-        text
-    };
-    let mut button = egui::Button::new(text).min_size(egui::vec2(0.0, 28.0));
-    if selected {
-        button = button.fill(ui_theme::accent(&visuals)).stroke(Stroke::NONE);
-    }
-    ui.add(button)
+    widgets::toggle_chip(ui, Some(page.icon()), page.title(), selected, true, "")
 }
 
 fn toggle_switch(ui: &mut Ui, value: &mut bool) -> Response {
@@ -1084,7 +1136,7 @@ fn toggle_switch(ui: &mut Ui, value: &mut bool) -> Response {
     let knob = if *value {
         ui_theme::on_accent(&visuals)
     } else {
-        visuals.text_color()
+        visuals.weak_text_color()
     };
     ui.painter()
         .circle_filled(egui::pos2(knob_x, rect.center().y), radius - 4.0, knob);

@@ -1,8 +1,10 @@
 //! Remote control dialog and the command handlers used by the phone app.
 
 use crate::app::App;
+use crate::icons;
 use crate::remote;
-use crate::widgets;
+use crate::ui_theme;
+use crate::widgets::{self, ButtonKind};
 use eframe::egui::{self, RichText};
 use rp_remote_proto::RemoteCommand;
 
@@ -110,7 +112,6 @@ impl App {
         let requests = self.remote.request_count;
         let last_client = self.remote.last_client.clone();
         let addresses = remote::local_ipv4_addresses();
-        let visuals = ctx.style().visuals.clone();
         let release_url =
             "https://github.com/Latte-Night-Studio/RustProjector/releases/latest".to_string();
         let port = draft.port.max(1024);
@@ -122,85 +123,115 @@ impl App {
                 ui.set_width(widgets::dialog_width(ctx, 580.0));
                 if widgets::dialog_header(
                     ui,
-                    "📱",
+                    icons::PHONE,
                     "Пульт телефону",
                     "Керуйте проєкцією з Android або iPhone у локальній мережі",
                 ) {
                     open = false;
                 }
 
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(20, 14))
+                let body_height = (widgets::dialog_height(ctx, 620.0) - 122.0).max(120.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("remote-dialog-body")
+                    .max_height(body_height)
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.checkbox(&mut draft.enabled, "Увімкнути пульт");
-                            ui.add_space(8.0);
-                            let (color, label) = if error.is_some() {
-                                (egui::Color32::from_rgb(196, 43, 28), "Помилка")
-                            } else if running {
-                                (egui::Color32::from_rgb(16, 124, 16), "Працює")
-                            } else {
-                                (visuals.weak_text_color(), "Вимкнено")
-                            };
-                            let (dot, _) =
-                                ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                            ui.painter().circle_filled(dot.center(), 4.5, color);
-                            ui.label(RichText::new(label).color(color).strong());
-                            if running && clients > 0 {
-                                ui.label(
-                                    RichText::new(format!("· телефонів: {clients}")).weak(),
-                                );
-                            }
-                        });
-
-                        if let Some(error) = &error {
-                            ui.label(
-                                RichText::new(error)
-                                    .color(egui::Color32::from_rgb(196, 43, 28)),
-                            );
-                        }
-
-                        ui.add_space(8.0);
                         egui::Frame::new()
-                            .fill(visuals.faint_bg_color)
-                            .stroke(egui::Stroke::new(
-                                1.0_f32,
-                                crate::ui_theme::card_stroke(&visuals),
-                            ))
-                            .corner_radius(egui::CornerRadius::same(10))
-                            .inner_margin(egui::Margin::same(12))
+                            .inner_margin(egui::Margin::symmetric(20, 14))
                             .show(ui, |ui| {
-                                ui.add_enabled_ui(draft.enabled, |ui| {
-                                    ui.label(RichText::new("Адреса для телефону").strong());
+                                let visuals = ui.style().visuals.clone();
+                                let enabled = draft.enabled;
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.checkbox(&mut draft.enabled, "Увімкнути пульт");
+                                    ui.add_space(ui_theme::SPACE_2);
+                                    let (color, label) = if error.is_some() {
+                                        (ui_theme::danger(&visuals), "Помилка")
+                                    } else if running {
+                                        (ui_theme::success(&visuals), "Працює")
+                                    } else {
+                                        (visuals.weak_text_color(), "Вимкнено")
+                                    };
+                                    let (dot, _) = ui.allocate_exact_size(
+                                        egui::vec2(10.0, 10.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().circle_filled(dot.center(), 4.0, color);
+                                    ui.label(
+                                        RichText::new(label)
+                                            .size(ui_theme::CAPTION_SIZE)
+                                            .color(color)
+                                            .strong(),
+                                    );
+                                    if running && clients > 0 {
+                                        widgets::badge(ui, &format!("телефонів: {clients}"));
+                                    }
+                                });
+
+                                if let Some(error) = &error {
+                                    ui.add_space(ui_theme::SPACE_2);
+                                    widgets::notice(ui, widgets::NoticeKind::Error, error);
+                                }
+
+                                ui.add_space(ui_theme::SPACE_2);
+                                widgets::inset(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    widgets::section_header(ui, "Адреса для телефону", "");
+                                    ui.add_space(ui_theme::SPACE_2);
+                                    if addresses.is_empty() {
+                                        ui.label(
+                                    RichText::new(
+                                        "Локальну мережу не знайдено. Перевірте підключення \
+                                         до Wi-Fi або Ethernet.",
+                                    )
+                                    .size(ui_theme::CAPTION_SIZE)
+                                    .weak(),
+                                );
+                                    }
                                     for ip in &addresses {
-                                        ui.horizontal(|ui| {
+                                        let url = format!("http://{ip}:{port}");
+                                        ui.horizontal_wrapped(|ui| {
                                             ui.label(
-                                                RichText::new(format!("http://{ip}:{port}"))
+                                                RichText::new(&url)
                                                     .monospace()
-                                                    .size(15.0),
+                                                    .size(15.0)
+                                                    .color(visuals.text_color()),
                                             );
-                                            if ui.small_button("Копіювати").clicked() {
-                                                ui.ctx().copy_text(format!(
-                                                    "http://{ip}:{port}"
-                                                ));
+                                            if widgets::icon_button_enabled(
+                                                ui,
+                                                icons::COPY,
+                                                "Копіювати",
+                                                ButtonKind::Subtle,
+                                                enabled,
+                                            )
+                                            .on_disabled_hover_text(
+                                                "Увімкніть пульт, щоб скопіювати адресу",
+                                            )
+                                            .clicked()
+                                            {
+                                                ui.ctx().copy_text(url.clone());
                                             }
                                         });
                                     }
+                                    ui.add_space(ui_theme::SPACE_1);
                                     ui.label(
                                         RichText::new(
                                             "Телефон і комп'ютер мають бути в одній Wi-Fi мережі.",
                                         )
-                                        .small()
+                                        .size(ui_theme::CAPTION_SIZE)
                                         .weak(),
                                     );
 
-                                    ui.add_space(8.0);
+                                    ui.add_space(ui_theme::SPACE_3);
+                                    ui.separator();
+                                    ui.add_space(ui_theme::SPACE_3);
+
                                     egui::Grid::new("remote-dialog-fields")
                                         .num_columns(2)
                                         .spacing([14.0, 8.0])
                                         .show(ui, |ui| {
                                             ui.label("Порт");
-                                            ui.add(
+                                            ui.add_enabled(
+                                                enabled,
                                                 egui::DragValue::new(&mut draft.port)
                                                     .range(1024..=65535),
                                             );
@@ -208,76 +239,102 @@ impl App {
 
                                             ui.label("Код доступу");
                                             ui.horizontal(|ui| {
-                                                ui.add(
+                                                ui.add_enabled(
+                                                    enabled,
                                                     egui::TextEdit::singleline(&mut draft.code)
                                                         .desired_width(90.0)
                                                         .char_limit(6)
                                                         .font(egui::TextStyle::Monospace),
                                                 );
-                                                if ui.button("Новий код").clicked() {
+                                                if widgets::icon_button_enabled(
+                                                    ui,
+                                                    icons::REFRESH,
+                                                    "Новий код",
+                                                    ButtonKind::Secondary,
+                                                    enabled,
+                                                )
+                                                .clicked()
+                                                {
                                                     regenerate = true;
                                                 }
                                             });
                                             ui.end_row();
                                         });
                                     if !code_valid {
-                                        ui.label(
-                                            RichText::new(
-                                                "Код має складатися з 6 цифр; новий код буде створено автоматично.",
-                                            )
-                                            .small()
-                                            .color(egui::Color32::from_rgb(196, 43, 28)),
+                                        ui.add_space(ui_theme::SPACE_2);
+                                        widgets::notice(
+                                            ui,
+                                            widgets::NoticeKind::Warning,
+                                            "Код має складатися з 6 цифр; новий код буде створено \
+                                     автоматично.",
                                         );
                                     }
+                                    ui.add_space(ui_theme::SPACE_2);
                                     ui.label(
                                         RichText::new(format!(
                                             "Останній запит: {} · усього запитів: {}",
                                             last_client.as_deref().unwrap_or("—"),
                                             requests
                                         ))
-                                        .small()
+                                        .size(ui_theme::CAPTION_SIZE)
                                         .weak(),
                                     );
                                 });
-                            });
 
-                        if !draft.enabled {
-                            ui.label(
-                                RichText::new(
-                                    "Пульт вимкнено. Увімкніть його та збережіть, щоб телефон міг підключитися.",
-                                )
-                                .weak(),
+                                if !draft.enabled {
+                                    ui.add_space(ui_theme::SPACE_2);
+                                    widgets::notice(
+                                ui,
+                                widgets::NoticeKind::Info,
+                                "Пульт вимкнено. Увімкніть його та збережіть, щоб телефон міг \
+                                 підключитися.",
                             );
-                        }
+                                }
 
-                        ui.add_space(8.0);
-                        ui.collapsing("Як підключити телефон", |ui| {
-                            ui.label("1. Встановіть застосунок RustProjector Remote (APK для Android).");
-                            ui.label("2. Підключіть телефон і комп'ютер до однієї Wi-Fi мережі.");
-                            ui.label("3. Введіть адресу, порт і код доступу у застосунку.");
-                            ui.add_space(4.0);
-                            if ui.button("Сторінка завантаження").clicked() {
-                                widgets::open_external(&release_url);
+                                ui.add_space(ui_theme::SPACE_3);
+                                egui::CollapsingHeader::new(
+                                    RichText::new("Як підключити телефон")
+                                        .size(ui_theme::BODY_SIZE)
+                                        .strong(),
+                                )
+                                .show(ui, |ui| {
+                                    ui.add_space(ui_theme::SPACE_1);
+                                    for step in [
+                                "1. Встановіть застосунок RustProjector Remote (APK для Android).",
+                                "2. Підключіть телефон і комп'ютер до однієї Wi-Fi мережі.",
+                                "3. Введіть адресу, порт і код доступу у застосунку.",
+                            ] {
+                                ui.label(
+                                    RichText::new(step)
+                                        .size(ui_theme::CAPTION_SIZE)
+                                        .color(visuals.text_color()),
+                                );
                             }
-                        });
+                                    ui.add_space(ui_theme::SPACE_2);
+                                    if widgets::icon_button(
+                                        ui,
+                                        icons::LINK,
+                                        "Сторінка завантаження",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .clicked()
+                                    {
+                                        widgets::open_external(&release_url);
+                                    }
+                                });
+                            });
                     });
 
                 widgets::dialog_footer(ui, |ui| {
-                    if ui.button("Скасувати").clicked() {
+                    if widgets::icon_button(ui, icons::SAVE, "Зберегти", ButtonKind::Primary)
+                        .clicked()
+                    {
+                        apply = true;
                         open = false;
                     }
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            if ui
-                                .add(widgets::accent_button("Зберегти", &visuals))
-                                .clicked()
-                            {
-                                apply = true;
-                                open = false;
-                            }
-                        },
-                    );
+                    if widgets::button(ui, "Скасувати", ButtonKind::Secondary).clicked() {
+                        open = false;
+                    }
                 });
             });
 

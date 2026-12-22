@@ -2,10 +2,11 @@
 //! the database as rendered slide images.
 
 use crate::app::{App, PresentationJobTarget, SlideshowDraft};
+use crate::icons;
 use crate::presentation_import;
 use crate::project::Projected;
 use crate::ui_theme;
-use crate::widgets;
+use crate::widgets::{self, ButtonKind};
 use eframe::egui::{self, RichText};
 use rp_core::slideshow::load_slide_image;
 use rp_core::{ScheduleItem, SlideShow};
@@ -20,47 +21,67 @@ impl App {
         let mut select_id = None;
         let importing = self.presentation_job.is_some();
 
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Слайд-шоу");
-            ui.add_space(4.0);
-            if ui
-                .add_enabled(!importing, egui::Button::new("➕ Нове слайд-шоу..."))
-                .on_disabled_hover_text("Дочекайтеся завершення імпорту презентації")
-                .clicked()
-            {
-                self.slideshow_draft = Some(SlideshowDraft {
-                    name: "Нове слайд-шоу".into(),
-                    info: String::new(),
-                    files: Vec::new(),
-                    error: None,
-                });
-            }
-            let has_show = show
-                .as_ref()
-                .is_some_and(|show| show.id == self.selected_slideshow);
-            if ui
-                .add_enabled(
-                    has_show && !importing,
-                    egui::Button::new("📥 Додати файли..."),
-                )
-                .on_hover_text(
-                    "Зображення, PowerPoint (.pptx) або HTML. Презентації перетворюються \
-                     у слайди і зберігаються в базі.",
-                )
-                .clicked()
-            {
-                add_files = true;
-            }
-            ui.separator();
-            if ui
-                .add_enabled(has_show, egui::Button::new("▶ Проєктувати"))
-                .clicked()
+        let show_count = self.slideshow_infos.len();
+        let has_show = show
+            .as_ref()
+            .is_some_and(|show| show.id == self.selected_slideshow);
+        let slide_count = show
+            .as_ref()
+            .filter(|show| show.id == self.selected_slideshow)
+            .map(|show| show.slides.len());
+        let count_text = if show_count == 1 {
+            "1 слайд-шоу".to_string()
+        } else {
+            format!("{show_count} слайд-шоу")
+        };
+        let subtitle = match slide_count {
+            Some(count) => format!("{count_text} · вибрано · слайдів: {count}"),
+            None => format!("{count_text} · виберіть слайд-шоу зі списку або створіть нове"),
+        };
+
+        widgets::page_header(ui, "Слайд-шоу", &subtitle, |ui| {
+            if widgets::icon_button_enabled(
+                ui,
+                icons::PLAY,
+                "Проєктувати",
+                ButtonKind::Primary,
+                has_show,
+            )
+            .on_disabled_hover_text("Виберіть слайд-шоу, щоб проєктувати його")
+            .on_hover_text("Проєктувати вибране слайд-шоу з першого слайда")
+            .clicked()
             {
                 project_index = Some(0);
             }
-            if ui
-                .add_enabled(has_show, egui::Button::new("＋ До розкладу"))
-                .clicked()
+            if widgets::icon_button_enabled(
+                ui,
+                icons::FOLDER_OPEN,
+                "Додати файли…",
+                ButtonKind::Secondary,
+                has_show && !importing,
+            )
+            .on_disabled_hover_text(if importing {
+                "Дочекайтеся завершення імпорту презентації"
+            } else {
+                "Виберіть слайд-шоу, щоб додати до нього слайди"
+            })
+            .on_hover_text(
+                "Зображення, PowerPoint (.pptx) або HTML. Презентації перетворюються \
+                 у слайди і зберігаються в базі.",
+            )
+            .clicked()
+            {
+                add_files = true;
+            }
+            if widgets::icon_button_enabled(
+                ui,
+                icons::CALENDAR,
+                "До розкладу",
+                ButtonKind::Secondary,
+                has_show,
+            )
+            .on_disabled_hover_text("Виберіть слайд-шоу, щоб додати його до розкладу")
+            .clicked()
             {
                 if let Some(show) = show.as_ref() {
                     self.schedule
@@ -69,67 +90,83 @@ impl App {
                     self.set_status("Слайд-шоу додано до розкладу");
                 }
             }
-            if ui
-                .add_enabled(has_show, egui::Button::new("🗑 Видалити"))
-                .clicked()
-            {
-                self.slideshow_confirm_delete = true;
-            }
         });
-        ui.separator();
+
+        ui.add_space(ui_theme::SPACE_3);
 
         if importing {
-            egui::Frame::new()
-                .fill(ui.visuals().faint_bg_color)
-                .stroke(egui::Stroke::new(
-                    1.0_f32,
-                    ui_theme::card_stroke(&ui.style().visuals),
-                ))
-                .corner_radius(egui::CornerRadius::same(8))
-                .inner_margin(egui::Margin::symmetric(12, 8))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(
-                            RichText::new(
-                                "Імпортую презентацію. PowerPoint або Edge рендерить слайди — \
-                                 це може тривати кілька секунд.",
-                            )
-                            .weak(),
-                        );
-                    });
-                });
-            ui.add_space(4.0);
+            widgets::command_bar(ui, |ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new(
+                        "Імпортую презентацію. PowerPoint або Edge рендерить слайди — \
+                         це може тривати кілька секунд.",
+                    )
+                    .weak(),
+                );
+            });
+            ui.add_space(ui_theme::SPACE_2);
         }
 
         let style = ui.style().clone();
         ui.columns(2, |columns| {
-            columns[0].set_width(270.0);
-            egui::Frame::group(&style).show(&mut columns[0], |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Усі слайд-шоу").strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!("{}", self.slideshow_infos.len()))
-                                .small()
-                                .weak(),
-                        );
-                    });
-                });
+            columns[0].set_width(290.0);
+            widgets::card(&mut columns[0], |ui| {
+                ui.set_min_height(ui.available_height());
+                widgets::section_header_with(
+                    ui,
+                    "Усі слайд-шоу",
+                    &show_count.to_string(),
+                    |ui| {
+                        if widgets::icon_button_enabled(
+                            ui,
+                            icons::ADD,
+                            "Нове",
+                            ButtonKind::Secondary,
+                            !importing,
+                        )
+                        .on_disabled_hover_text("Дочекайтеся завершення імпорту презентації")
+                        .on_hover_text("Створити нове слайд-шоу")
+                        .clicked()
+                        {
+                            self.slideshow_draft = Some(SlideshowDraft {
+                                name: "Нове слайд-шоу".into(),
+                                info: String::new(),
+                                files: Vec::new(),
+                                error: None,
+                            });
+                        }
+                    },
+                );
+                ui.add_space(ui_theme::SPACE_2);
                 egui::ScrollArea::vertical()
                     .id_salt("slideshows-list")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if self.slideshow_infos.is_empty() {
-                            ui.add_space(6.0);
-                            ui.label(RichText::new("Слайд-шоу ще немає.").weak());
+                            widgets::empty_state(
+                                ui,
+                                icons::SLIDESHOW,
+                                "Слайд-шоу ще немає",
+                                "Натисніть «Нове», щоб створити перше слайд-шоу.",
+                            );
                         }
                         for info in &self.slideshow_infos {
                             let selected = info.id == self.selected_slideshow;
-                            let mut response = ui.selectable_label(selected, &info.name);
-                            if !info.info.trim().is_empty() {
-                                response = response.on_hover_text(widgets::one_line(&info.info));
-                            }
+                            let subtitle = if info.info.trim().is_empty() {
+                                "Слайд-шоу"
+                            } else {
+                                info.info.trim()
+                            };
+                            let response = widgets::list_row(
+                                ui,
+                                ("slideshow-row", info.id),
+                                Some(icons::SLIDESHOW),
+                                &info.name,
+                                subtitle,
+                                selected,
+                                |_| {},
+                            );
                             if response.clicked() {
                                 select_id = Some(info.id);
                             }
@@ -137,233 +174,305 @@ impl App {
                     });
             });
 
-            egui::Frame::group(&style).show(&mut columns[1], |ui| {
+            widgets::card(&mut columns[1], |ui| {
+                ui.set_min_height(ui.available_height());
                 let Some(current) = show
                     .as_mut()
                     .filter(|show| show.id == self.selected_slideshow)
                 else {
-                    ui.add_space(12.0);
                     if select_id.is_some() {
-                        ui.label(RichText::new("Завантаження слайд-шоу...").weak());
+                        ui.add_space(30.0);
+                        ui.vertical_centered(|ui| {
+                            ui.spinner();
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("Завантаження слайд-шоу…").weak());
+                        });
                     } else {
-                        ui.label(RichText::new("Виберіть слайд-шоу або створіть нове.").weak());
+                        widgets::empty_state(
+                            ui,
+                            icons::SLIDESHOW,
+                            "Слайд-шоу не вибрано",
+                            "Виберіть слайд-шоу зі списку ліворуч або створіть нове.",
+                        );
                     }
                     return;
                 };
 
-                ui.horizontal_wrapped(|ui| {
-                    ui.heading(&current.name);
-                    ui.label(
-                        RichText::new(format!("слайдів: {}", current.slides.len()))
-                            .weak()
-                            .small(),
-                    );
-                });
-                if !current.info.trim().is_empty() {
-                    ui.label(RichText::new(&current.info).weak());
-                }
-                ui.separator();
-
-                ui.horizontal(|ui| {
-                    ui.label("Назва");
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut current.name).desired_width(280.0))
-                        .changed()
-                    {
-                        meta_changed = true;
-                    }
-                    ui.label("Опис");
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut current.info)
-                                .desired_width(300.0)
-                                .hint_text("необов'язково"),
-                        )
-                        .changed()
-                    {
-                        meta_changed = true;
-                    }
-                });
-                ui.add_space(4.0);
-
-                let thumbs: Vec<(usize, String, Option<Vec<u8>>)> = current
-                    .slides
-                    .iter()
-                    .enumerate()
-                    .map(|(index, slide)| {
-                        (
-                            index,
-                            slide.name.clone(),
-                            slide
-                                .image_small
-                                .clone()
-                                .or_else(|| slide.image_preview.clone())
-                                .or_else(|| slide.image.clone()),
-                        )
-                    })
-                    .collect();
-                let mut move_up = None;
-                let mut move_down = None;
-                let mut remove = None;
-
-                if current.slides.is_empty() {
-                    egui::Frame::new()
-                        .fill(ui.visuals().faint_bg_color)
-                        .stroke(egui::Stroke::new(
-                            1.0_f32,
-                            ui_theme::card_stroke(&style.visuals),
-                        ))
-                        .corner_radius(egui::CornerRadius::same(9))
-                        .inner_margin(egui::Margin::same(16))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new("Слайд-шоу порожнє.").strong().size(15.0));
+                widgets::section_header_with(
+                    ui,
+                    &current.name,
+                    &format!("слайдів: {}", current.slides.len()),
+                    |ui| {
+                        if widgets::icon_button(ui, icons::DELETE, "Видалити", ButtonKind::Danger)
+                            .on_hover_text("Видалити слайд-шоу разом з усіма слайдами")
+                            .clicked()
+                        {
+                            self.slideshow_confirm_delete = true;
+                        }
+                    },
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("slideshow-detail-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if !current.info.trim().is_empty() {
+                            ui.add_space(2.0);
                             ui.label(
-                                RichText::new(
-                                    "Додайте зображення, PowerPoint-презентацію або HTML-сторінку.",
-                                )
-                                .weak(),
+                                RichText::new(&current.info)
+                                    .size(ui_theme::CAPTION_SIZE)
+                                    .weak(),
                             );
-                            ui.add_space(6.0);
-                            if ui
-                                .add_enabled(!importing, egui::Button::new("📥 Додати файли..."))
-                                .clicked()
+                        }
+                        ui.add_space(ui_theme::SPACE_2);
+                        ui.columns(2, |fields| {
+                            let weak = fields[0].style().visuals.weak_text_color();
+                            fields[0].label(
+                                RichText::new("Назва")
+                                    .size(ui_theme::CAPTION_SIZE)
+                                    .color(weak),
+                            );
+                            if fields[0]
+                                .add(
+                                    egui::TextEdit::singleline(&mut current.name)
+                                        .desired_width(f32::INFINITY),
+                                )
+                                .changed()
                             {
-                                add_files = true;
+                                meta_changed = true;
+                            }
+                            fields[1].label(
+                                RichText::new("Опис")
+                                    .size(ui_theme::CAPTION_SIZE)
+                                    .color(weak),
+                            );
+                            if fields[1]
+                                .add(
+                                    egui::TextEdit::singleline(&mut current.info)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text("необов'язково"),
+                                )
+                                .changed()
+                            {
+                                meta_changed = true;
                             }
                         });
-                } else {
-                    egui::ScrollArea::vertical()
-                        .id_salt("slideshow-slides")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
+                        ui.add_space(ui_theme::SPACE_2);
+                        ui.separator();
+                        ui.add_space(ui_theme::SPACE_2);
+
+                        let thumbs: Vec<(usize, String, Option<Vec<u8>>)> = current
+                            .slides
+                            .iter()
+                            .enumerate()
+                            .map(|(index, slide)| {
+                                (
+                                    index,
+                                    slide.name.clone(),
+                                    slide
+                                        .image_small
+                                        .clone()
+                                        .or_else(|| slide.image_preview.clone())
+                                        .or_else(|| slide.image.clone()),
+                                )
+                            })
+                            .collect();
+                        let mut move_up = None;
+                        let mut move_down = None;
+                        let mut remove = None;
+
+                        if current.slides.is_empty() {
+                            widgets::empty_state(
+                                ui,
+                                icons::SLIDESHOW,
+                                "Слайд-шоу порожнє",
+                                "Додайте зображення, PowerPoint-презентацію або HTML-сторінку.",
+                            );
+                        } else {
+                            let gap = 12.0;
+                            let avail = (ui.available_width() - 12.0).max(120.0);
+                            let cols =
+                                (((avail + gap) / (176.0 + gap)).floor() as usize).clamp(1, 4);
+                            let tile_inner = (((avail - gap * (cols.saturating_sub(1)) as f32)
+                                / cols as f32)
+                                - 16.0)
+                                .floor()
+                                .clamp(120.0, 196.0);
+                            let thumb_size = egui::vec2(tile_inner, 96.0);
                             egui::Grid::new("slides-grid")
-                                .num_columns(3)
-                                .spacing([12.0, 12.0])
+                                .num_columns(cols)
+                                .spacing([gap, gap])
                                 .show(ui, |ui| {
                                     for (index, name, thumb) in &thumbs {
                                         egui::Frame::new()
-                                            .fill(ui.visuals().faint_bg_color)
+                                            .fill(ui.style().visuals.faint_bg_color)
                                             .stroke(egui::Stroke::new(
                                                 1.0_f32,
                                                 ui_theme::card_stroke(&style.visuals),
                                             ))
-                                            .corner_radius(egui::CornerRadius::same(8))
+                                            .corner_radius(egui::CornerRadius::same(
+                                                ui_theme::RADIUS_LG,
+                                            ))
                                             .inner_margin(egui::Margin::same(8))
                                             .show(ui, |ui| {
-                                                ui.set_width(180.0);
-                                                ui.set_height(152.0);
-                                                if let Some(bytes) = thumb {
-                                                    if let Some(texture) = self.images.texture(
-                                                        ui.ctx(),
-                                                        "slide-thumb",
-                                                        bytes,
-                                                    ) {
-                                                        let size = texture.size_vec2();
-                                                        let scale = (170.0 / size.x)
-                                                            .min(92.0 / size.y)
-                                                            .max(0.01);
-                                                        ui.add(
-                                                            egui::Image::new((
-                                                                texture.id(),
-                                                                size * scale,
-                                                            ))
-                                                            .corner_radius(5),
+                                                ui.set_width(tile_inner);
+                                                ui.vertical(|ui| {
+                                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                                    let (rect, _) = ui.allocate_exact_size(
+                                                        thumb_size,
+                                                        egui::Sense::hover(),
+                                                    );
+                                                    let mut texture_opt = None;
+                                                    if let Some(bytes) = thumb {
+                                                        if let Some(texture) = self.images.texture(
+                                                            ui.ctx(),
+                                                            "slide-thumb",
+                                                            bytes,
+                                                        ) {
+                                                            let size = texture.size_vec2();
+                                                            let scale = (thumb_size.x / size.x)
+                                                                .min(thumb_size.y / size.y)
+                                                                .max(0.01);
+                                                            let img_size = size * scale;
+                                                            let img_rect =
+                                                                egui::Rect::from_center_size(
+                                                                    rect.center(),
+                                                                    img_size,
+                                                                );
+                                                            ui.put(
+                                                                img_rect,
+                                                                egui::Image::new((
+                                                                    texture.id(),
+                                                                    img_size,
+                                                                ))
+                                                                .corner_radius(5),
+                                                            );
+                                                            texture_opt = Some(texture);
+                                                        }
+                                                    }
+                                                    if texture_opt.is_none() {
+                                                        ui.painter().rect_filled(
+                                                            rect,
+                                                            egui::CornerRadius::same(
+                                                                ui_theme::RADIUS_MD,
+                                                            ),
+                                                            ui_theme::card_stroke(&style.visuals),
                                                         );
                                                     }
-                                                } else {
-                                                    ui.allocate_space(egui::vec2(170.0, 92.0));
-                                                }
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "{}. {}",
-                                                        index + 1,
-                                                        name
-                                                    ))
-                                                    .font(egui::FontId::proportional(12.0))
-                                                    .weak(),
-                                                );
-                                                ui.horizontal(|ui| {
-                                                    if ui
-                                                        .small_button("▶")
-                                                        .on_hover_text("Показати з цього слайда")
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(format!(
+                                                                "{}. {}",
+                                                                index + 1,
+                                                                name
+                                                            ))
+                                                            .font(egui::FontId::proportional(
+                                                                ui_theme::CAPTION_SIZE,
+                                                            ))
+                                                            .weak(),
+                                                        )
+                                                        .truncate(),
+                                                    )
+                                                    .on_hover_text(name);
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing.x = 2.0;
+                                                        if widgets::icon_action(
+                                                            ui,
+                                                            icons::PLAY,
+                                                            "Показати з цього слайда",
+                                                            false,
+                                                            true,
+                                                        )
                                                         .clicked()
-                                                    {
-                                                        project_index = Some(*index);
-                                                    }
-                                                    if ui
-                                                        .add_enabled(
+                                                        {
+                                                            project_index = Some(*index);
+                                                        }
+                                                        if widgets::icon_action(
+                                                            ui,
+                                                            icons::CHEVRON_UP,
+                                                            "Перемістити вище",
+                                                            false,
                                                             *index > 0,
-                                                            egui::Button::new("↑").small(),
                                                         )
-                                                        .on_hover_text("Перемістити вище")
                                                         .clicked()
-                                                    {
-                                                        move_up = Some(*index);
-                                                    }
-                                                    if ui
-                                                        .add_enabled(
+                                                        {
+                                                            move_up = Some(*index);
+                                                        }
+                                                        if widgets::icon_action(
+                                                            ui,
+                                                            icons::CHEVRON_DOWN,
+                                                            "Перемістити нижче",
+                                                            false,
                                                             *index + 1 < thumbs.len(),
-                                                            egui::Button::new("↓").small(),
                                                         )
-                                                        .on_hover_text("Перемістити нижче")
                                                         .clicked()
-                                                    {
-                                                        move_down = Some(*index);
-                                                    }
-                                                    if ui
-                                                        .small_button("✖")
-                                                        .on_hover_text("Видалити слайд")
+                                                        {
+                                                            move_down = Some(*index);
+                                                        }
+                                                        if widgets::icon_action(
+                                                            ui,
+                                                            icons::CLOSE,
+                                                            "Видалити слайд",
+                                                            false,
+                                                            true,
+                                                        )
                                                         .clicked()
-                                                    {
-                                                        remove = Some(*index);
-                                                    }
+                                                        {
+                                                            remove = Some(*index);
+                                                        }
+                                                    });
                                                 });
                                             });
-                                        if index % 3 == 2 {
+                                        if (index + 1) % cols == 0 {
                                             ui.end_row();
                                         }
                                     }
-                                    if !thumbs.len().is_multiple_of(3) {
+                                    if !thumbs.len().is_multiple_of(cols) {
                                         ui.end_row();
                                     }
                                 });
-                        });
+                        }
 
-                    if let Some(index) = move_up {
-                        if index > 0 {
-                            current.slides.swap(index, index - 1);
+                        if let Some(index) = move_up {
+                            if index > 0 {
+                                current.slides.swap(index, index - 1);
+                                changed = true;
+                            }
+                        }
+                        if let Some(index) = move_down {
+                            if index + 1 < current.slides.len() {
+                                current.slides.swap(index, index + 1);
+                                changed = true;
+                            }
+                        }
+                        if let Some(index) = remove {
+                            current.slides.remove(index);
                             changed = true;
                         }
-                    }
-                    if let Some(index) = move_down {
-                        if index + 1 < current.slides.len() {
-                            current.slides.swap(index, index + 1);
-                            changed = true;
-                        }
-                    }
-                    if let Some(index) = remove {
-                        current.slides.remove(index);
-                        changed = true;
-                    }
-                }
 
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(!importing, egui::Button::new("📥 Додати файли..."))
-                        .clicked()
-                    {
-                        add_files = true;
-                    }
-                    ui.label(
-                        RichText::new(
-                            "PPTX і HTML перетворюються у нерухомі слайди. \
+                        ui.add_space(ui_theme::SPACE_2);
+                        ui.horizontal_wrapped(|ui| {
+                            if widgets::icon_button_enabled(
+                                ui,
+                                icons::FOLDER_OPEN,
+                                "Додати файли…",
+                                ButtonKind::Secondary,
+                                !importing,
+                            )
+                            .on_disabled_hover_text("Дочекайтеся завершення імпорту презентації")
+                            .clicked()
+                            {
+                                add_files = true;
+                            }
+                            ui.label(
+                                RichText::new(
+                                    "PPTX і HTML перетворюються у нерухомі слайди. \
                              Анімації та відео з презентацій не переносяться.",
-                        )
-                        .small()
-                        .weak(),
-                    );
-                });
+                                )
+                                .size(ui_theme::CAPTION_SIZE)
+                                .weak(),
+                            );
+                        });
+                    });
             });
         });
 
@@ -507,7 +616,7 @@ impl App {
                 ui.set_height(height);
                 if widgets::dialog_header(
                     ui,
-                    "🖼",
+                    icons::SLIDESHOW,
                     "Нове слайд-шоу",
                     "Зображення, PowerPoint або HTML — все в одному списку",
                 ) {
@@ -524,64 +633,74 @@ impl App {
                             .max_height(body_height)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                egui::Grid::new("slideshow-draft-fields")
-                                    .num_columns(2)
-                                    .spacing([10.0, 8.0])
-                                    .show(ui, |ui| {
-                                        ui.label("Назва");
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut draft.name)
-                                                .desired_width(440.0),
-                                        );
-                                        ui.end_row();
-                                        ui.label("Опис");
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut draft.info)
-                                                .desired_width(440.0)
-                                                .hint_text("необов'язково"),
-                                        );
-                                        ui.end_row();
-                                    });
-                                ui.add_space(6.0);
-                                ui.horizontal(|ui| {
-                                    if ui.button("📥 Додати файли...").clicked() {
+                                ui.columns(2, |fields| {
+                                    let weak = fields[0].style().visuals.weak_text_color();
+                                    fields[0].label(
+                                        RichText::new("Назва")
+                                            .size(ui_theme::CAPTION_SIZE)
+                                            .color(weak),
+                                    );
+                                    fields[0].add(
+                                        egui::TextEdit::singleline(&mut draft.name)
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                    fields[1].label(
+                                        RichText::new("Опис")
+                                            .size(ui_theme::CAPTION_SIZE)
+                                            .color(weak),
+                                    );
+                                    fields[1].add(
+                                        egui::TextEdit::singleline(&mut draft.info)
+                                            .desired_width(f32::INFINITY)
+                                            .hint_text("необов'язково"),
+                                    );
+                                });
+                                ui.add_space(ui_theme::SPACE_3);
+                                widgets::section_header(ui, "Файли", &format!("{}", draft.files.len()));
+                                ui.add_space(ui_theme::SPACE_2);
+                                ui.horizontal_wrapped(|ui| {
+                                    if widgets::icon_button(
+                                        ui,
+                                        icons::FOLDER_OPEN,
+                                        "Додати файли…",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .clicked()
+                                    {
                                         for path in presentation_import::pick_files() {
                                             draft.files.push(path);
                                         }
                                         draft.error = None;
                                     }
-                                    if ui
-                                        .add_enabled(
-                                            !draft.files.is_empty(),
-                                            egui::Button::new("Очистити список"),
-                                        )
-                                        .clicked()
+                                    if widgets::icon_button_enabled(
+                                        ui,
+                                        icons::DELETE,
+                                        "Очистити список",
+                                        ButtonKind::Secondary,
+                                        !draft.files.is_empty(),
+                                    )
+                                    .clicked()
                                     {
                                         draft.files.clear();
                                     }
-                                    ui.label(
-                                        RichText::new(format!("файлів: {}", draft.files.len()))
-                                            .weak(),
-                                    );
                                 });
-                                ui.add_space(4.0);
+                                ui.add_space(ui_theme::SPACE_2);
                                 egui::Frame::new()
-                                    .fill(ui.visuals().faint_bg_color)
+                                    .fill(ui.style().visuals.faint_bg_color)
                                     .stroke(egui::Stroke::new(
                                         1.0_f32,
                                         ui_theme::card_stroke(&visuals),
                                     ))
-                                    .corner_radius(egui::CornerRadius::same(9))
-                                    .inner_margin(egui::Margin::same(10))
+                                    .corner_radius(egui::CornerRadius::same(ui_theme::RADIUS_LG))
+                                    .inner_margin(egui::Margin::same(8))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
                                         if draft.files.is_empty() {
-                                            ui.label(
-                                                RichText::new(
-                                                    "Список порожній. Можна створити порожнє \
-                                                     слайд-шоу і додати файли пізніше.",
-                                                )
-                                                .weak(),
+                                            widgets::empty_state(
+                                                ui,
+                                                icons::SLIDESHOW,
+                                                "Файлів ще немає",
+                                                "Додайте зображення, презентацію PowerPoint або HTML-сторінку.",
                                             );
                                         }
                                         let mut remove = None;
@@ -594,49 +713,46 @@ impl App {
                                                     let path = std::path::Path::new(file);
                                                     let kind =
                                                         presentation_import::kind_for_path(path);
-                                                    ui.horizontal(|ui| {
-                                                        ui.label(
-                                                            kind.map(|kind| kind.icon())
-                                                                .unwrap_or("📄"),
-                                                        );
-                                                        ui.vertical(|ui| {
-                                                            ui.label(
-                                                                path.file_name()
-                                                                    .map(|name| {
-                                                                        name.to_string_lossy()
-                                                                            .to_string()
-                                                                    })
-                                                                    .unwrap_or_else(|| {
-                                                                        file.clone()
-                                                                    }),
-                                                            );
-                                                            ui.label(
-                                                                RichText::new(format!(
-                                                                    "{} · {}",
-                                                                    kind.map(|kind| kind.label())
-                                                                        .unwrap_or("Файл"),
-                                                                    path.parent()
-                                                                        .map(|parent| parent
-                                                                            .display()
-                                                                            .to_string())
-                                                                        .unwrap_or_default()
-                                                                ))
-                                                                .small()
-                                                                .weak(),
-                                                            );
-                                                        });
-                                                        ui.with_layout(
-                                                            egui::Layout::right_to_left(
-                                                                egui::Align::Center,
-                                                            ),
-                                                            |ui| {
-                                                                if ui.small_button("✖").clicked()
-                                                                {
-                                                                    remove = Some(index);
-                                                                }
-                                                            },
-                                                        );
-                                                    });
+                                                    let file_name = path
+                                                        .file_name()
+                                                        .map(|name| {
+                                                            name.to_string_lossy().to_string()
+                                                        })
+                                                        .unwrap_or_else(|| file.clone());
+                                                    let subtitle = format!(
+                                                        "{} · {}",
+                                                        kind.map(|kind| kind.label())
+                                                            .unwrap_or("Файл"),
+                                                        path.parent()
+                                                            .map(|parent| parent
+                                                                .display()
+                                                                .to_string())
+                                                            .unwrap_or_default()
+                                                    );
+                                                    let icon = kind
+                                                        .map(|kind| kind.icon())
+                                                        .unwrap_or(icons::PAGE);
+                                                    let _ = widgets::list_row(
+                                                        ui,
+                                                        ("slideshow-draft-file", index),
+                                                        Some(icon),
+                                                        &file_name,
+                                                        &subtitle,
+                                                        false,
+                                                        |ui| {
+                                                            if widgets::icon_action(
+                                                                ui,
+                                                                icons::CLOSE,
+                                                                "Прибрати файл зі списку",
+                                                                false,
+                                                                true,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                remove = Some(index);
+                                                            }
+                                                        },
+                                                    );
                                                 }
                                             });
                                         if let Some(index) = remove {
@@ -645,38 +761,52 @@ impl App {
                                     });
                                 if let Some(error) = draft.error.as_deref() {
                                     ui.add_space(6.0);
-                                    ui.label(RichText::new(error).color(visuals.error_fg_color));
+                                    ui.label(
+                                        RichText::new(error).color(ui_theme::danger(&visuals)),
+                                    );
                                 }
-                                ui.add_space(8.0);
+                                ui.add_space(ui_theme::SPACE_2);
                                 ui.label(
                                     RichText::new(
                                         "PowerPoint відкривається через Microsoft PowerPoint, \
                                          HTML — через Microsoft Edge. Для конвертації потрібен \
                                          один із цих компонентів Windows.",
                                     )
-                                    .small()
+                                    .size(ui_theme::CAPTION_SIZE)
                                     .weak(),
                                 );
                             });
                     });
 
-                widgets::dialog_footer(ui, |ui| {
-                    if ui
-                        .add_enabled(
+                widgets::dialog_footer_split(
+                    ui,
+                    |ui| {
+                        if draft.name.trim().is_empty() {
+                            ui.label(
+                                RichText::new("Вкажіть назву слайд-шоу")
+                                    .size(ui_theme::CAPTION_SIZE)
+                                    .weak(),
+                            );
+                        }
+                    },
+                    |ui| {
+                        if widgets::icon_button_enabled(
+                            ui,
+                            icons::CHECK,
+                            "Створити",
+                            ButtonKind::Primary,
                             !draft.name.trim().is_empty(),
-                            widgets::accent_button("Створити", &visuals),
                         )
+                        .on_disabled_hover_text("Вкажіть назву слайд-шоу")
                         .clicked()
-                    {
-                        create = true;
-                    }
-                    if ui.button("Скасувати").clicked() {
-                        cancel = true;
-                    }
-                    if draft.name.trim().is_empty() {
-                        ui.label(RichText::new("Вкажіть назву слайд-шоу").small().weak());
-                    }
-                });
+                        {
+                            create = true;
+                        }
+                        if widgets::button(ui, "Скасувати", ButtonKind::Secondary).clicked() {
+                            cancel = true;
+                        }
+                    },
+                );
             });
 
         if create {
@@ -739,7 +869,7 @@ impl App {
                 ui.set_width(widgets::dialog_width(ctx, 460.0));
                 if widgets::dialog_header(
                     ui,
-                    "🗑",
+                    icons::DELETE,
                     "Видалити слайд-шоу?",
                     "Цю дію не можна скасувати",
                 ) {
@@ -749,12 +879,20 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(20, 16))
                     .show(ui, |ui| {
                         ui.label(format!("Видалити «{name}» разом з усіма слайдами?"));
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Файли на диску не видаляються.")
+                                .size(ui_theme::CAPTION_SIZE)
+                                .weak(),
+                        );
                     });
                 widgets::dialog_footer(ui, |ui| {
-                    if ui.add(egui::Button::new("Так, видалити")).clicked() {
+                    if widgets::icon_button(ui, icons::DELETE, "Так, видалити", ButtonKind::Danger)
+                        .clicked()
+                    {
                         confirm = true;
                     }
-                    if ui.button("Скасувати").clicked() {
+                    if widgets::button(ui, "Скасувати", ButtonKind::Secondary).clicked() {
                         cancel = true;
                     }
                 });

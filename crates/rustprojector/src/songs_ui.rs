@@ -1,9 +1,10 @@
 //! Songs, songbooks and the song editor.
 
 use crate::app::{App, Tab};
+use crate::icons;
 use crate::project::{song_ending, Projected, TextStyle};
 use crate::ui_theme;
-use crate::widgets;
+use crate::widgets::{self, ButtonKind};
 use eframe::egui::{self, RichText};
 use rp_core::import_export::{export_songbook, import_songbook};
 use rp_core::song::{stanza_marker, CATEGORIES_UK};
@@ -20,48 +21,109 @@ pub struct SongEditor {
 
 impl App {
     pub fn songs_tab(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Пісні");
-            ui.add_space(4.0);
-            if ui.button("➕ Нова пісня").clicked() {
+        let total = self.songs.len();
+        let query = self.song_search.trim().to_lowercase();
+        let filtered: Vec<Song> = self
+            .songs
+            .iter()
+            .filter(|song| {
+                self.songbook_filter == 0 || song.songbook_id == self.songbook_filter.to_string()
+            })
+            .filter(|song| {
+                query.is_empty()
+                    || song.title.to_lowercase().contains(&query)
+                    || song.number.to_string().contains(&query)
+                    || song.song_text.to_lowercase().contains(&query)
+            })
+            .cloned()
+            .collect();
+        let selected = self.selected_song().cloned();
+        let subtitle = match &selected {
+            Some(song) => format!(
+                "Показано {} із {} · вибрано: {} — {}",
+                filtered.len(),
+                total,
+                song.number,
+                song.title
+            ),
+            None => format!(
+                "Показано {} із {} · виберіть пісню, щоб переглянути текст",
+                filtered.len(),
+                total
+            ),
+        };
+
+        widgets::page_header(ui, "Пісні", &subtitle, |ui| {
+            if widgets::icon_button_enabled(
+                ui,
+                icons::PLAY,
+                "Проєктувати",
+                ButtonKind::Primary,
+                selected.is_some(),
+            )
+            .on_disabled_hover_text("Виберіть пісню зі списку, щоб проєктувати її")
+            .on_hover_text("Проєктувати вибрану пісню з першого слайда")
+            .clicked()
+            {
+                if let Some(song) = selected.as_ref() {
+                    self.project_song(song, 0);
+                }
+            }
+            if widgets::icon_button_enabled(
+                ui,
+                icons::CALENDAR,
+                "До розкладу",
+                ButtonKind::Secondary,
+                selected.is_some(),
+            )
+            .on_disabled_hover_text("Виберіть пісню, щоб додати її до розкладу")
+            .clicked()
+            {
+                if let Some(song) = selected.as_ref() {
+                    self.add_song_to_schedule(song);
+                }
+            }
+            if widgets::icon_button(ui, icons::ADD, "Нова пісня", ButtonKind::Secondary).clicked()
+            {
                 self.new_song();
             }
-            if ui.button("📚 Збірники...").clicked() {
-                self.selected_songbook = if self.songbook_filter > 0 {
-                    self.songbook_filter
-                } else {
-                    0
-                };
-                self.songbook_edit = None;
-                self.show_songbooks = true;
-            }
-            if ui.button("📥 Імпортувати збірник...").clicked() {
-                self.import_songbook_dialog();
-            }
-            if let Some(song) = self.selected_song().cloned() {
-                ui.separator();
-                if ui.button("▶ Проєктувати").clicked() {
-                    self.project_song(&song, 0);
+            widgets::overflow_menu(ui, |ui| {
+                if ui.button("Збірники…").clicked() {
+                    ui.close_menu();
+                    self.selected_songbook = if self.songbook_filter > 0 {
+                        self.songbook_filter
+                    } else {
+                        0
+                    };
+                    self.songbook_edit = None;
+                    self.show_songbooks = true;
                 }
-                if ui.button("＋ До розкладу").clicked() {
-                    self.add_song_to_schedule(&song);
+                if ui.button("Імпортувати збірник…").clicked() {
+                    ui.close_menu();
+                    self.import_songbook_dialog();
                 }
-            }
+                let has_book = self.songbook_filter > 0;
+                if ui
+                    .add_enabled(
+                        has_book,
+                        egui::Button::new("Експортувати вибраний збірник…"),
+                    )
+                    .on_disabled_hover_text("Виберіть збірник у фільтрі нижче")
+                    .clicked()
+                {
+                    ui.close_menu();
+                    self.export_songbook_dialog(self.songbook_filter);
+                }
+            });
         });
-        ui.separator();
 
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Пошук");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.song_search)
-                    .desired_width(240.0)
-                    .hint_text("назва, номер або текст"),
-            );
-            if !self.song_search.is_empty() && ui.small_button("Очистити").clicked() {
-                self.song_search.clear();
-            }
-            ui.separator();
-            ui.label("Збірник");
+        ui.add_space(ui_theme::SPACE_3);
+
+        widgets::command_bar(ui, |ui| {
+            ui.label(RichText::new("Пошук").weak());
+            widgets::search_field(ui, &mut self.song_search, "назва, номер або текст", 280.0);
+            ui.add_space(4.0);
+            ui.label(RichText::new("Збірник").weak());
             let selected_name = if self.songbook_filter == 0 {
                 "Усі збірники".to_string()
             } else {
@@ -80,60 +142,70 @@ impl App {
                         ui.selectable_value(&mut self.songbook_filter, book.id, &book.name);
                     }
                 });
+            if self.songbook_filter != 0 {
+                if widgets::icon_action(ui, icons::CLOSE, "Скинути фільтр збірника", false, true)
+                    .clicked()
+                {
+                    self.songbook_filter = 0;
+                }
+            }
+            widgets::badge(ui, &format!("{} із {}", filtered.len(), total));
         });
 
-        let query = self.song_search.trim().to_lowercase();
-        let filtered: Vec<Song> = self
-            .songs
-            .iter()
-            .filter(|song| {
-                self.songbook_filter == 0 || song.songbook_id == self.songbook_filter.to_string()
-            })
-            .filter(|song| {
-                query.is_empty()
-                    || song.title.to_lowercase().contains(&query)
-                    || song.number.to_string().contains(&query)
-                    || song.song_text.to_lowercase().contains(&query)
-            })
-            .cloned()
-            .collect();
+        ui.add_space(ui_theme::SPACE_3);
 
-        let style = ui.style().clone();
         ui.columns(2, |columns| {
             columns[0].set_width(320.0);
-            egui::Frame::group(&style).show(&mut columns[0], |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Пісні").strong());
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!("{} із {}", filtered.len(), self.songs.len()))
-                                .small()
-                                .weak(),
-                        );
-                    });
-                });
+            widgets::card(&mut columns[0], |ui| {
+                ui.set_min_height(ui.available_height());
+                widgets::section_header(ui, "Пісні", &format!("{} із {}", filtered.len(), total));
+                ui.add_space(ui_theme::SPACE_2);
                 egui::ScrollArea::vertical()
                     .id_salt("songs-list")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if filtered.is_empty() {
-                            ui.add_space(8.0);
-                            ui.label(
-                                RichText::new(if self.songs.is_empty() {
-                                    "Пісень немає. Створіть пісню або імпортуйте збірник."
-                                } else {
-                                    "За цим запитом пісень не знайдено."
-                                })
-                                .weak(),
-                            );
+                            if self.songs.is_empty() {
+                                widgets::empty_state(
+                                    ui,
+                                    icons::MUSIC,
+                                    "Пісень немає",
+                                    "Натисніть «Нова пісня» або імпортуйте збірник через «⋯».",
+                                );
+                            } else {
+                                widgets::empty_state(
+                                    ui,
+                                    icons::SEARCH,
+                                    "Нічого не знайдено",
+                                    "Спробуйте змінити пошуковий запит або фільтр збірника.",
+                                );
+                            }
                         }
                         for song in &filtered {
-                            let selected = song.song_id == self.selected_song;
-                            let label = format!("{:>3}. {}", song.number, song.title);
-                            let mut response = ui.selectable_label(selected, label);
-                            if !song.songbook_name.is_empty() {
-                                response = response.on_hover_text(&song.songbook_name);
-                            }
+                            let book = if song.songbook_name.is_empty() {
+                                "Без збірника"
+                            } else {
+                                song.songbook_name.as_str()
+                            };
+                            let response = widgets::list_row(
+                                ui,
+                                ("song-row", song.song_id),
+                                Some(icons::MUSIC),
+                                &format!("{:>3}. {}", song.number, song.title),
+                                book,
+                                song.song_id == self.selected_song,
+                                |_| {},
+                            )
+                            .on_hover_text(format!(
+                                "{} · {} · тональність {}",
+                                book,
+                                song.category_name_uk(),
+                                if song.tune.is_empty() {
+                                    "—"
+                                } else {
+                                    &song.tune
+                                }
+                            ));
                             if response.clicked() {
                                 self.selected_song = song.song_id;
                             }
@@ -144,16 +216,26 @@ impl App {
                     });
             });
 
-            egui::Frame::group(&style).show(&mut columns[1], |ui| {
-                let Some(song) = self.selected_song().cloned() else {
-                    ui.add_space(12.0);
-                    ui.label(RichText::new("Виберіть пісню, щоб переглянути текст.").weak());
+            widgets::card(&mut columns[1], |ui| {
+                ui.set_min_height(ui.available_height());
+                let Some(song) = selected.clone() else {
+                    widgets::empty_state(
+                        ui,
+                        icons::MUSIC,
+                        "Пісню не вибрано",
+                        "Виберіть пісню зі списку ліворуч, щоб переглянути текст і слайди.",
+                    );
                     return;
                 };
-                ui.horizontal_wrapped(|ui| {
-                    ui.heading(format!("{}  {}", song.number, song.title));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("🗑 Видалити").clicked() {
+                let stanzas = song.text_list();
+                widgets::section_header_with(
+                    ui,
+                    &format!("{}  {}", song.number, song.title),
+                    &format!("{} слайдів", stanzas.len()),
+                    |ui| {
+                        if widgets::icon_action(ui, icons::DELETE, "Видалити пісню", false, true)
+                            .clicked()
+                        {
                             match Song::delete(&self.db, song.song_id) {
                                 Ok(()) => {
                                     self.reload_songs();
@@ -162,7 +244,14 @@ impl App {
                                 Err(err) => self.set_error("Не вдалося видалити пісню", err),
                             }
                         }
-                        if ui.button("✏ Редагувати").clicked() {
+                        if widgets::icon_button(
+                            ui,
+                            icons::EDIT,
+                            "Редагувати",
+                            ButtonKind::Secondary,
+                        )
+                        .clicked()
+                        {
                             self.song_editor = Some(SongEditor {
                                 blocks: song.blocks(),
                                 song: song.clone(),
@@ -171,50 +260,56 @@ impl App {
                                 confirm_delete: false,
                             });
                         }
-                        if ui.button("▶ Проєктувати").clicked() {
-                            self.project_song(&song, 0);
-                        }
-                    });
-                });
-                ui.label(
-                    RichText::new(format!(
-                        "{}  ·  {}  ·  тональність {}",
-                        if song.songbook_name.is_empty() {
-                            "Без збірника"
-                        } else {
-                            &song.songbook_name
-                        },
-                        song.category_name_uk(),
-                        if song.tune.is_empty() {
-                            "—"
-                        } else {
-                            &song.tune
-                        }
-                    ))
-                    .weak(),
+                    },
                 );
-                if !song.words_by.is_empty() || !song.music_by.is_empty() {
-                    ui.label(
-                        RichText::new(format!(
-                            "Слова: {}   Музика: {}",
-                            if song.words_by.is_empty() {
-                                "—"
-                            } else {
-                                &song.words_by
-                            },
-                            if song.music_by.is_empty() {
-                                "—"
-                            } else {
-                                &song.music_by
-                            }
-                        ))
-                        .weak(),
-                    );
-                }
-                ui.separator();
+                egui::ScrollArea::vertical()
+                    .id_salt("song-detail-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "{}  ·  {}  ·  тональність {}",
+                                if song.songbook_name.is_empty() {
+                                    "Без збірника"
+                                } else {
+                                    &song.songbook_name
+                                },
+                                song.category_name_uk(),
+                                if song.tune.is_empty() {
+                                    "—"
+                                } else {
+                                    &song.tune
+                                }
+                            ))
+                            .size(ui_theme::CAPTION_SIZE)
+                            .weak(),
+                        );
+                        if !song.words_by.is_empty() || !song.music_by.is_empty() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Слова: {}   ·   Музика: {}",
+                                    if song.words_by.is_empty() {
+                                        "—"
+                                    } else {
+                                        &song.words_by
+                                    },
+                                    if song.music_by.is_empty() {
+                                        "—"
+                                    } else {
+                                        &song.music_by
+                                    }
+                                ))
+                                .size(ui_theme::CAPTION_SIZE)
+                                .weak(),
+                            );
+                        }
+                        ui.add_space(ui_theme::SPACE_2);
+                        ui.separator();
+                        ui.add_space(ui_theme::SPACE_2);
 
-                let stanzas = song.text_list();
-                paintable_song_preview(ui, &song, &stanzas, self);
+                        paintable_song_preview(ui, &song, &stanzas, self);
+                    });
             });
         });
     }
@@ -291,7 +386,7 @@ impl App {
                         editor.song.category_name_uk()
                     )
                 };
-                if widgets::dialog_header(ui, "♪", title, &subtitle) {
+                if widgets::dialog_header(ui, icons::MUSIC, title, &subtitle) {
                     cancel = true;
                 }
 
@@ -306,30 +401,33 @@ impl App {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 song_properties_editor(ui, &mut editor.song, &self.songbooks);
-                                ui.add_space(10.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new("Текст пісні блоками").strong().size(15.0),
-                                    );
-                                    if ui
-                                        .small_button("?")
-                                        .on_hover_text(
-                                            "Додавайте куплети, приспіви та слайди окремими блоками. \
-                                             Приспів автоматично повторюється після наступних куплетів \
-                                             згідно з правилами проєкції.",
-                                        )
-                                        .clicked()
-                                    {}
-                                });
+                                ui.add_space(ui_theme::SPACE_4);
+                                widgets::section_header_with(
+                                    ui,
+                                    "Текст пісні блоками",
+                                    &format!("{}", editor.blocks.len()),
+                                    |ui| {
+                                        widgets::icon_action(
+                                            ui,
+                                            icons::INFO,
+                                            "Додавайте куплети, приспіви та слайди окремими \
+                                             блоками. Приспів автоматично повторюється після \
+                                             наступних куплетів згідно з правилами проєкції.",
+                                            false,
+                                            false,
+                                        );
+                                    },
+                                );
+                                ui.add_space(2.0);
                                 ui.label(
                                     RichText::new(
                                         "Позначки «Куплет», «Приспів» і «Слайд» більше не потрібно \
                                          вводити вручну.",
                                     )
-                                    .small()
+                                    .size(ui_theme::CAPTION_SIZE)
                                     .weak(),
                                 );
-                                ui.add_space(6.0);
+                                ui.add_space(ui_theme::SPACE_2);
 
                                 let mut move_up = None;
                                 let mut move_down = None;
@@ -367,17 +465,38 @@ impl App {
                                     editor.blocks.remove(index);
                                 }
 
-                                ui.add_space(4.0);
+                                ui.add_space(ui_theme::SPACE_2);
                                 let mut add_kind = None;
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(RichText::new("Додати блок:").weak());
-                                    if ui.button("＋ Куплет").clicked() {
+                                    if widgets::icon_button(
+                                        ui,
+                                        icons::ADD,
+                                        "Куплет",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .clicked()
+                                    {
                                         add_kind = Some(StanzaKind::Verse);
                                     }
-                                    if ui.button("＋ Приспів").clicked() {
+                                    if widgets::icon_button(
+                                        ui,
+                                        icons::ADD,
+                                        "Приспів",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .clicked()
+                                    {
                                         add_kind = Some(StanzaKind::Chorus);
                                     }
-                                    if ui.button("＋ Слайд").clicked() {
+                                    if widgets::icon_button(
+                                        ui,
+                                        icons::ADD,
+                                        "Слайд",
+                                        ButtonKind::Secondary,
+                                    )
+                                    .clicked()
+                                    {
                                         add_kind = Some(StanzaKind::Slide);
                                     }
                                 });
@@ -402,7 +521,7 @@ impl App {
                                 }
 
                                 if editor.blocks.is_empty() {
-                                    ui.add_space(8.0);
+                                    ui.add_space(ui_theme::SPACE_2);
                                     ui.label(
                                         RichText::new(
                                             "Текст порожній. Додайте перший блок, щоб почати.",
@@ -411,16 +530,24 @@ impl App {
                                     );
                                 }
 
-                                ui.add_space(10.0);
-                                ui.collapsing("Нотатки", |ui| {
+                                ui.add_space(ui_theme::SPACE_3);
+                                egui::CollapsingHeader::new(
+                                    RichText::new("Нотатки").strong().size(14.5),
+                                )
+                                .show(ui, |ui| {
                                     ui.add(
                                         egui::TextEdit::multiline(&mut editor.song.notes)
                                             .desired_rows(3)
                                             .desired_width(f32::INFINITY),
                                     );
                                 });
-                                ui.add_space(4.0);
-                                ui.collapsing("Особисті налаштування показу", |ui| {
+                                ui.add_space(ui_theme::SPACE_1);
+                                egui::CollapsingHeader::new(
+                                    RichText::new("Особисті налаштування показу")
+                                        .strong()
+                                        .size(14.5),
+                                )
+                                .show(ui, |ui| {
                                     ui.checkbox(
                                         &mut editor.song.use_private_settings,
                                         "Використовувати особисті налаштування показу для цієї пісні",
@@ -473,45 +600,71 @@ impl App {
                             });
                     });
 
-                widgets::dialog_footer(ui, |ui| {
-                    if editor.confirm_delete {
-                        ui.label(
-                            RichText::new("Видалити пісню без можливості відновлення?")
-                                .color(visuals.error_fg_color),
-                        );
-                        ui.add_space(8.0);
-                        if ui.button("Так, видалити").clicked() {
-                            delete = true;
-                        }
-                        if ui.button("Скасувати").clicked() {
-                            editor.confirm_delete = false;
-                        }
-                    } else {
-                        if ui
-                            .add(widgets::accent_button("💾 Зберегти", &visuals))
+                if editor.confirm_delete {
+                    widgets::dialog_footer_split(
+                        ui,
+                        |ui| {
+                            ui.label(
+                                RichText::new("Видалити пісню без можливості відновлення?")
+                                    .color(ui_theme::danger(&visuals)),
+                            );
+                        },
+                        |ui| {
+                            if widgets::icon_button(
+                                ui,
+                                icons::DELETE,
+                                "Так, видалити",
+                                ButtonKind::Danger,
+                            )
                             .clicked()
-                        {
-                            save = true;
-                        }
-                        if ui.button("Скасувати").clicked() {
-                            cancel = true;
-                        }
-                        if !editor.is_new {
-                            ui.separator();
-                            if ui.button("🗑 Видалити").clicked() {
+                            {
+                                delete = true;
+                            }
+                            if widgets::button(ui, "Скасувати", ButtonKind::Secondary).clicked() {
+                                editor.confirm_delete = false;
+                            }
+                        },
+                    );
+                } else {
+                    widgets::dialog_footer_split(
+                        ui,
+                        |ui| {
+                            if let Some(error) = editor.error.as_deref() {
+                                ui.label(
+                                    RichText::new(error)
+                                        .color(ui_theme::danger(&visuals))
+                                        .size(ui_theme::CAPTION_SIZE),
+                                );
+                            }
+                        },
+                        |ui| {
+                            if widgets::icon_button(
+                                ui,
+                                icons::SAVE,
+                                "Зберегти",
+                                ButtonKind::Primary,
+                            )
+                            .clicked()
+                            {
+                                save = true;
+                            }
+                            if widgets::button(ui, "Скасувати", ButtonKind::Secondary).clicked() {
+                                cancel = true;
+                            }
+                            if !editor.is_new
+                                && widgets::icon_button(
+                                    ui,
+                                    icons::DELETE,
+                                    "Видалити",
+                                    ButtonKind::Danger,
+                                )
+                                .clicked()
+                            {
                                 editor.confirm_delete = true;
                             }
-                        }
-                        if let Some(error) = editor.error.as_deref() {
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new(error)
-                                    .color(visuals.error_fg_color)
-                                    .size(12.0),
-                            );
-                        }
-                    }
-                });
+                        },
+                    );
+                }
             });
 
         if delete {
@@ -611,9 +764,12 @@ impl App {
                 ui.set_height(height);
                 if widgets::dialog_header(
                     ui,
-                    "📚",
+                    icons::LIBRARY,
                     "Збірники",
-                    &format!("{} збірників · виберіть збірник для редагування та експорту", books.len()),
+                    &format!(
+                        "{} збірників · виберіть збірник для редагування та експорту",
+                        books.len()
+                    ),
                 ) {
                     open = false;
                 }
@@ -625,307 +781,372 @@ impl App {
                         ui.set_height(body_height);
                         ui.columns(2, |columns| {
                             columns[0].set_width(300.0);
-                            egui::Frame::new()
-                                .fill(visuals.faint_bg_color)
-                                .stroke(egui::Stroke::new(
-                                    1.0_f32,
-                                    ui_theme::card_stroke(&visuals),
-                                ))
-                                .corner_radius(egui::CornerRadius::same(9))
-                                .inner_margin(egui::Margin::same(10))
-                                .show(&mut columns[0], |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(
-                                            &mut self.songbook_manage_search,
-                                        )
-                                        .hint_text("Пошук збірника")
-                                        .desired_width(f32::INFINITY),
-                                    );
-                                    ui.add_space(4.0);
-                                    egui::ScrollArea::vertical()
-                                        .id_salt("songbooks-list")
-                                        .max_height(body_height - 84.0)
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| {
-                                            let mut shown = 0;
-                                            for (book, count) in &books {
-                                                if !query.is_empty()
-                                                    && !book.name.to_lowercase().contains(&query)
-                                                {
-                                                    continue;
-                                                }
-                                                shown += 1;
-                                                let is_selected = book.id == selected;
-                                                if ui
-                                                    .selectable_label(
-                                                        is_selected,
-                                                        format!("{}  ({})", book.name, count),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    self.selected_songbook = book.id;
-                                                    self.songbook_confirm_delete = 0;
-                                                    if self
-                                                        .songbook_edit
-                                                        .as_ref()
-                                                        .is_some_and(|(id, _, _)| *id != book.id)
-                                                    {
-                                                        self.songbook_edit = None;
-                                                    }
-                                                }
+                            widgets::inset(&mut columns[0], |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.set_min_height(body_height - 24.0);
+                                widgets::search_field(
+                                    ui,
+                                    &mut self.songbook_manage_search,
+                                    "Пошук збірника",
+                                    ui.available_width(),
+                                );
+                                ui.add_space(ui_theme::SPACE_2);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("songbooks-list")
+                                    .max_height((body_height - 150.0).max(120.0))
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        let mut shown = 0;
+                                        for (book, count) in &books {
+                                            if !query.is_empty()
+                                                && !book.name.to_lowercase().contains(&query)
+                                            {
+                                                continue;
                                             }
-                                            if shown == 0 {
-                                                ui.label(
-                                                    RichText::new(if books.is_empty() {
-                                                        "Збірників ще немає."
-                                                    } else {
-                                                        "Нічого не знайдено."
-                                                    })
-                                                    .weak(),
-                                                );
-                                            }
-                                        });
-                                    ui.add_space(4.0);
-                                    ui.collapsing("＋ Створити збірник", |ui| {
-                                        ui.add(
-                                            egui::TextEdit::singleline(
-                                                &mut self.new_songbook_name,
-                                            )
-                                            .hint_text("Назва")
-                                            .desired_width(f32::INFINITY),
-                                        );
-                                        ui.add(
-                                            egui::TextEdit::singleline(
-                                                &mut self.new_songbook_info,
-                                            )
-                                            .hint_text("Опис (необов'язково)")
-                                            .desired_width(f32::INFINITY),
-                                        );
-                                        if ui
-                                            .add_enabled(
-                                                !self.new_songbook_name.trim().is_empty(),
-                                                widgets::accent_button(
-                                                    "Створити збірник",
-                                                    &visuals,
-                                                ),
+                                            shown += 1;
+                                            if widgets::list_row(
+                                                ui,
+                                                ("songbook-row", book.id),
+                                                Some(icons::LIBRARY),
+                                                &book.name,
+                                                &format!("{} пісень", count),
+                                                book.id == selected,
+                                                |_| {},
                                             )
                                             .clicked()
-                                        {
-                                            match Songbook::add(
-                                                &self.db,
-                                                &self.new_songbook_name,
-                                                &self.new_songbook_info,
-                                            ) {
-                                                Ok(id) => {
-                                                    self.new_songbook_name.clear();
-                                                    self.new_songbook_info.clear();
-                                                    self.selected_songbook = id;
-                                                    self.reload_songs();
-                                                    self.set_status("Збірник створено");
+                                            {
+                                                self.selected_songbook = book.id;
+                                                self.songbook_confirm_delete = 0;
+                                                if self
+                                                    .songbook_edit
+                                                    .as_ref()
+                                                    .is_some_and(|(id, _, _)| *id != book.id)
+                                                {
+                                                    self.songbook_edit = None;
                                                 }
-                                                Err(err) => self.set_error(
-                                                    "Не вдалося створити збірник",
-                                                    err,
-                                                ),
                                             }
                                         }
+                                        if shown == 0 {
+                                            widgets::empty_state(
+                                                ui,
+                                                icons::LIBRARY,
+                                                if books.is_empty() {
+                                                    "Збірників ще немає"
+                                                } else {
+                                                    "Нічого не знайдено"
+                                                },
+                                                if books.is_empty() {
+                                                    "Створіть перший збірник у формі нижче."
+                                                } else {
+                                                    "Спробуйте змінити пошуковий запит."
+                                                },
+                                            );
+                                        }
                                     });
+                                ui.add_space(ui_theme::SPACE_1);
+                                ui.separator();
+                                ui.add_space(ui_theme::SPACE_1);
+                                egui::CollapsingHeader::new(
+                                    RichText::new("Створити збірник").strong().size(14.5),
+                                )
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.new_songbook_name)
+                                            .hint_text("Назва")
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                    ui.add_space(ui_theme::SPACE_1);
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.new_songbook_info)
+                                            .hint_text("Опис (необов'язково)")
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                    ui.add_space(ui_theme::SPACE_2);
+                                    if widgets::icon_button_enabled(
+                                        ui,
+                                        icons::ADD,
+                                        "Створити",
+                                        ButtonKind::Secondary,
+                                        !self.new_songbook_name.trim().is_empty(),
+                                    )
+                                    .clicked()
+                                    {
+                                        match Songbook::add(
+                                            &self.db,
+                                            &self.new_songbook_name,
+                                            &self.new_songbook_info,
+                                        ) {
+                                            Ok(id) => {
+                                                self.new_songbook_name.clear();
+                                                self.new_songbook_info.clear();
+                                                self.selected_songbook = id;
+                                                self.reload_songs();
+                                                self.set_status("Збірник створено");
+                                            }
+                                            Err(err) => self.set_error(
+                                                "Не вдалося створити збірник",
+                                                err,
+                                            ),
+                                        }
+                                    }
                                 });
+                            });
 
                             let selected_book = books
                                 .iter()
                                 .find(|(book, _)| book.id == self.selected_songbook)
                                 .cloned();
-                            egui::Frame::new()
-                                .inner_margin(egui::Margin::same(4))
-                                .show(&mut columns[1], |ui| {
-                                    if let Some((book, count)) = selected_book {
-                                        ui.horizontal(|ui| {
-                                            ui.heading(&book.name);
-                                            ui.label(
-                                                RichText::new(format!("{count} пісень")).weak(),
-                                            );
-                                        });
-                                        if book.info.trim().is_empty() {
-                                            ui.label(RichText::new("Опис не вказано.").weak());
-                                        } else {
-                                            ui.label(&book.info);
-                                        }
-                                        ui.add_space(8.0);
-                                        ui.separator();
-                                        ui.add_space(8.0);
+                            widgets::card(&mut columns[1], |ui| {
+                                ui.set_min_height(body_height - 24.0);
+                                let Some((book, count)) = selected_book else {
+                                    widgets::empty_state(
+                                        ui,
+                                        icons::LIBRARY,
+                                        "Збірник не вибрано",
+                                        "Виберіть збірник у списку ліворуч, щоб редагувати його або експортувати.",
+                                    );
+                                    return;
+                                };
+                                widgets::section_header(
+                                    ui,
+                                    &book.name,
+                                    &format!("{} пісень", count),
+                                );
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(if book.info.trim().is_empty() {
+                                        "Опис не вказано."
+                                    } else {
+                                        book.info.trim()
+                                    })
+                                    .size(ui_theme::CAPTION_SIZE)
+                                    .weak(),
+                                );
+                                ui.add_space(ui_theme::SPACE_2);
+                                ui.separator();
+                                ui.add_space(ui_theme::SPACE_2);
 
-                                        let editing = self
-                                            .songbook_edit
-                                            .as_ref()
-                                            .is_some_and(|(id, _, _)| *id == book.id);
-                                        if editing {
-                                            let (id, mut name, mut info) =
-                                                self.songbook_edit.take().unwrap();
-                                            let mut keep_editing = true;
-                                            ui.label(RichText::new("Редагування").strong());
-                                            ui.add(
-                                                egui::TextEdit::singleline(&mut name)
-                                                    .hint_text("Назва")
-                                                    .desired_width(f32::INFINITY),
-                                            );
-                                            ui.add(
-                                                egui::TextEdit::multiline(&mut info)
-                                                    .hint_text("Опис")
-                                                    .desired_rows(4)
-                                                    .desired_width(f32::INFINITY),
-                                            );
-                                            ui.horizontal(|ui| {
-                                                if ui
-                                                    .add(widgets::accent_button(
-                                                        "Зберегти",
-                                                        &visuals,
-                                                    ))
-                                                    .clicked()
-                                                {
-                                                    match Songbook::update(
-                                                        &self.db, id, &name, &info,
-                                                    ) {
-                                                        Ok(()) => {
-                                                            keep_editing = false;
-                                                            self.songbook_edit = None;
-                                                            self.reload_songs();
-                                                            self.set_status("Збірник збережено");
-                                                        }
-                                                        Err(err) => {
-                                                            self.set_error(
-                                                                "Не вдалося зберегти збірник",
-                                                                err,
-                                                            );
-                                                        }
-                                                    }
-                                                }
-                                                if ui.button("Скасувати").clicked() {
+                                let editing = self
+                                    .songbook_edit
+                                    .as_ref()
+                                    .is_some_and(|(id, _, _)| *id == book.id);
+                                if editing {
+                                    let (id, mut name, mut info) =
+                                        self.songbook_edit.take().unwrap();
+                                    let mut keep_editing = true;
+                                    widgets::section_header(ui, "Редагування", "");
+                                    ui.add_space(ui_theme::SPACE_2);
+                                    ui.label(
+                                        RichText::new("Назва")
+                                            .size(ui_theme::CAPTION_SIZE)
+                                            .weak(),
+                                    );
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut name)
+                                            .hint_text("Назва")
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                    ui.add_space(ui_theme::SPACE_1);
+                                    ui.label(
+                                        RichText::new("Опис")
+                                            .size(ui_theme::CAPTION_SIZE)
+                                            .weak(),
+                                    );
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut info)
+                                            .hint_text("Опис")
+                                            .desired_rows(4)
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                    ui.add_space(ui_theme::SPACE_2);
+                                    ui.horizontal(|ui| {
+                                        if widgets::icon_button(
+                                            ui,
+                                            icons::CHECK,
+                                            "Зберегти",
+                                            ButtonKind::Primary,
+                                        )
+                                        .clicked()
+                                        {
+                                            match Songbook::update(&self.db, id, &name, &info) {
+                                                Ok(()) => {
                                                     keep_editing = false;
                                                     self.songbook_edit = None;
+                                                    self.reload_songs();
+                                                    self.set_status("Збірник збережено");
                                                 }
-                                            });
-                                            if keep_editing {
-                                                self.songbook_edit =
-                                                    Some((id, name, info));
+                                                Err(err) => {
+                                                    self.set_error(
+                                                        "Не вдалося зберегти збірник",
+                                                        err,
+                                                    );
+                                                }
                                             }
-                                        } else {
-                                            ui.horizontal_wrapped(|ui| {
-                                                if ui.button("✏ Редагувати").clicked() {
-                                                    self.songbook_edit = Some((
-                                                        book.id,
-                                                        book.name.clone(),
-                                                        book.info.clone(),
-                                                    ));
-                                                    self.songbook_confirm_delete = 0;
-                                                }
-                                                if ui
-                                                    .button("📤 Експортувати вибране...")
-                                                    .clicked()
-                                                {
-                                                    self.selected_songbook = book.id;
-                                                    export = true;
-                                                }
-                                                if ui.button("🗑 Видалити").clicked() {
-                                                    self.songbook_confirm_delete = book.id;
-                                                }
-                                            });
-                                            ui.add_space(10.0);
-                                            if self.songbook_confirm_delete == book.id {
-                                                egui::Frame::new()
-                                                    .fill(visuals.error_fg_color.gamma_multiply(0.10))
-                                                    .stroke(egui::Stroke::new(
-                                                        1.0_f32,
-                                                        visuals.error_fg_color.gamma_multiply(0.5),
-                                                    ))
-                                                    .corner_radius(egui::CornerRadius::same(8))
-                                                    .inner_margin(egui::Margin::same(10))
-                                                    .show(ui, |ui| {
-                                                        ui.label(
-                                                            RichText::new(format!(
-                                                                "Видалити «{}» разом із {} піснями?",
-                                                                book.name, count
-                                                            ))
-                                                            .color(visuals.error_fg_color),
-                                                        );
-                                                        ui.horizontal(|ui| {
-                                                            if ui
-                                                                .button("Так, видалити")
-                                                                .clicked()
-                                                            {
-                                                                match Songbook::delete(
-                                                                    &self.db, book.id,
-                                                                ) {
-                                                                    Ok(()) => {
-                                                                        self.selected_songbook = 0;
-                                                                        self.songbook_confirm_delete = 0;
-                                                                        self.songbook_edit = None;
-                                                                        self.reload_songs();
-                                                                        self.set_status(
-                                                                            "Збірник видалено",
-                                                                        );
-                                                                    }
-                                                                    Err(err) => self
-                                                                        .set_error(
-                                                                            "Не вдалося видалити збірник",
-                                                                            err,
-                                                                        ),
-                                                                }
-                                                            }
-                                                            if ui.button("Скасувати").clicked() {
-                                                                self.songbook_confirm_delete = 0;
-                                                            }
-                                                        });
-                                                    });
-                                            }
-                                            ui.add_space(12.0);
-                                            ui.label(
-                                                RichText::new(
-                                                    "Експорт створює файл .rpsong з усіма піснями \
-                                                     вибраного збірника.",
-                                                )
-                                                .small()
-                                                .weak(),
-                                            );
                                         }
-                                    } else {
-                                        ui.add_space(16.0);
-                                        ui.label(
-                                            RichText::new("Виберіть збірник у списку ліворуч.")
-                                                .weak(),
-                                        );
-                                        ui.label(
-                                            RichText::new(
-                                                "Тут з'являться його опис, експорт і редагування.",
-                                            )
-                                            .small()
-                                            .weak(),
-                                        );
+                                        if widgets::button(ui, "Скасувати", ButtonKind::Secondary)
+                                            .clicked()
+                                        {
+                                            keep_editing = false;
+                                            self.songbook_edit = None;
+                                        }
+                                    });
+                                    if keep_editing {
+                                        self.songbook_edit = Some((id, name, info));
                                     }
-                                });
+                                } else {
+                                    ui.horizontal_wrapped(|ui| {
+                                        if widgets::icon_button(
+                                            ui,
+                                            icons::EDIT,
+                                            "Редагувати",
+                                            ButtonKind::Secondary,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.songbook_edit = Some((
+                                                book.id,
+                                                book.name.clone(),
+                                                book.info.clone(),
+                                            ));
+                                            self.songbook_confirm_delete = 0;
+                                        }
+                                        if widgets::icon_button(
+                                            ui,
+                                            icons::UPLOAD,
+                                            "Експортувати…",
+                                            ButtonKind::Secondary,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.selected_songbook = book.id;
+                                            export = true;
+                                        }
+                                        if widgets::icon_button(
+                                            ui,
+                                            icons::DELETE,
+                                            "Видалити",
+                                            ButtonKind::Danger,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.songbook_confirm_delete = book.id;
+                                        }
+                                    });
+                                    ui.add_space(ui_theme::SPACE_2);
+                                    if self.songbook_confirm_delete == book.id {
+                                        egui::Frame::new()
+                                            .fill(visuals.error_fg_color.gamma_multiply(0.10))
+                                            .stroke(egui::Stroke::new(
+                                                1.0_f32,
+                                                visuals.error_fg_color.gamma_multiply(0.5),
+                                            ))
+                                            .corner_radius(egui::CornerRadius::same(
+                                                ui_theme::RADIUS_LG,
+                                            ))
+                                            .inner_margin(egui::Margin::same(12))
+                                            .show(ui, |ui| {
+                                                ui.set_width(ui.available_width());
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "Видалити «{}» разом із {} піснями?",
+                                                        book.name, count
+                                                    ))
+                                                    .color(visuals.error_fg_color),
+                                                );
+                                                ui.add_space(ui_theme::SPACE_2);
+                                                ui.horizontal(|ui| {
+                                                    if widgets::icon_button(
+                                                        ui,
+                                                        icons::DELETE,
+                                                        "Так, видалити",
+                                                        ButtonKind::Danger,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        match Songbook::delete(&self.db, book.id) {
+                                                            Ok(()) => {
+                                                                self.selected_songbook = 0;
+                                                                self.songbook_confirm_delete = 0;
+                                                                self.songbook_edit = None;
+                                                                self.reload_songs();
+                                                                self.set_status("Збірник видалено");
+                                                            }
+                                                            Err(err) => self.set_error(
+                                                                "Не вдалося видалити збірник",
+                                                                err,
+                                                            ),
+                                                        }
+                                                    }
+                                                    if widgets::button(
+                                                        ui,
+                                                        "Скасувати",
+                                                        ButtonKind::Secondary,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        self.songbook_confirm_delete = 0;
+                                                    }
+                                                });
+                                            });
+                                    }
+                                    ui.add_space(ui_theme::SPACE_3);
+                                    ui.label(
+                                        RichText::new(
+                                            "Експорт створює файл .rpsong з усіма піснями \
+                                             вибраного збірника.",
+                                        )
+                                        .size(ui_theme::CAPTION_SIZE)
+                                        .weak(),
+                                    );
+                                }
+                            });
                         });
                     });
 
-                widgets::dialog_footer(ui, |ui| {
-                    if ui.button("📥 Імпортувати...").clicked() {
-                        import = true;
-                    }
-                    if ui
-                        .add_enabled(
+                widgets::dialog_footer_split(
+                    ui,
+                    |ui| {
+                        if widgets::icon_button(
+                            ui,
+                            icons::DOWNLOAD,
+                            "Імпортувати…",
+                            ButtonKind::Subtle,
+                        )
+                        .clicked()
+                        {
+                            import = true;
+                        }
+                        if widgets::icon_button_enabled(
+                            ui,
+                            icons::UPLOAD,
+                            "Експортувати вибране…",
+                            ButtonKind::Subtle,
                             self.selected_songbook > 0,
-                            egui::Button::new("📤 Експортувати вибране..."),
                         )
                         .on_disabled_hover_text("Спершу виберіть збірник у списку")
                         .clicked()
-                    {
-                        export = true;
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Закрити").clicked() {
+                        {
+                            export = true;
+                        }
+                    },
+                    |ui| {
+                        let editing = self.songbook_edit.is_some();
+                        if widgets::icon_button(
+                            ui,
+                            icons::CHECK,
+                            "Закрити",
+                            if editing {
+                                ButtonKind::Secondary
+                            } else {
+                                ButtonKind::Primary
+                            },
+                        )
+                        .clicked()
+                        {
                             open = false;
                         }
-                    });
-                });
+                    },
+                );
             });
 
         if export {
@@ -991,99 +1212,96 @@ impl App {
 }
 
 fn song_properties_editor(ui: &mut egui::Ui, song: &mut Song, songbooks: &[Songbook]) {
-    let visuals = ui.style().visuals.clone();
-    egui::Frame::new()
-        .fill(ui.visuals().faint_bg_color)
-        .stroke(egui::Stroke::new(1.0_f32, ui_theme::card_stroke(&visuals)))
-        .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::same(12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new("Основні дані").strong());
-            ui.add_space(6.0);
-            ui.columns(2, |columns| {
-                song_property_row(&mut columns[0], "Назва", |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut song.title)
-                            .desired_width(300.0)
-                            .hint_text("Назва пісні"),
-                    );
-                });
-                let book_name = songbooks
-                    .iter()
-                    .find(|book| book.id.to_string() == song.songbook_id)
-                    .map(|book| book.name.clone())
-                    .unwrap_or_else(|| "—".into());
-                song_property_row(&mut columns[1], "Збірник", |ui| {
-                    egui::ComboBox::from_id_salt("song-editor-book")
-                        .width(240.0)
-                        .selected_text(book_name)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut song.songbook_id,
-                                String::new(),
-                                "Без збірника",
-                            );
-                            for book in songbooks {
-                                let id = book.id.to_string();
-                                ui.selectable_value(&mut song.songbook_id, id, &book.name);
-                            }
-                        });
-                });
+    widgets::inset(ui, |ui| {
+        ui.set_width(ui.available_width());
+        widgets::section_header(ui, "Основні дані", "");
+        ui.add_space(ui_theme::SPACE_2);
+        ui.columns(2, |columns| {
+            song_property_row(&mut columns[0], "Назва", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut song.title)
+                        .desired_width(300.0)
+                        .hint_text("Назва пісні"),
+                );
+            });
+            let book_name = songbooks
+                .iter()
+                .find(|book| book.id.to_string() == song.songbook_id)
+                .map(|book| book.name.clone())
+                .unwrap_or_else(|| "—".into());
+            song_property_row(&mut columns[1], "Збірник", |ui| {
+                egui::ComboBox::from_id_salt("song-editor-book")
+                    .width(240.0)
+                    .selected_text(book_name)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut song.songbook_id, String::new(), "Без збірника");
+                        for book in songbooks {
+                            let id = book.id.to_string();
+                            ui.selectable_value(&mut song.songbook_id, id, &book.name);
+                        }
+                    });
+            });
 
-                song_property_row(&mut columns[0], "Номер", |ui| {
-                    ui.add(egui::DragValue::new(&mut song.number).range(1..=9999));
-                });
-                song_property_row(&mut columns[1], "Категорія", |ui| {
-                    egui::ComboBox::from_id_salt("song-category")
-                        .width(240.0)
-                        .selected_text(song.category_name_uk())
-                        .show_ui(ui, |ui| {
-                            for (index, name) in CATEGORIES_UK.iter().enumerate() {
-                                ui.selectable_value(&mut song.category, index as i32, *name);
-                            }
-                        });
-                });
+            song_property_row(&mut columns[0], "Номер", |ui| {
+                ui.add(egui::DragValue::new(&mut song.number).range(1..=9999));
+            });
+            song_property_row(&mut columns[1], "Категорія", |ui| {
+                egui::ComboBox::from_id_salt("song-category")
+                    .width(240.0)
+                    .selected_text(song.category_name_uk())
+                    .show_ui(ui, |ui| {
+                        for (index, name) in CATEGORIES_UK.iter().enumerate() {
+                            ui.selectable_value(&mut song.category, index as i32, *name);
+                        }
+                    });
+            });
 
-                song_property_row(&mut columns[0], "Тональність", |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut song.tune)
-                            .desired_width(140.0)
-                            .hint_text("напр. G"),
-                    );
-                });
-                song_property_row(&mut columns[1], "Дата", |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut song.date)
-                            .desired_width(140.0)
-                            .hint_text("РРРР-ММ-ДД"),
-                    );
-                });
+            song_property_row(&mut columns[0], "Тональність", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut song.tune)
+                        .desired_width(140.0)
+                        .hint_text("напр. G"),
+                );
+            });
+            song_property_row(&mut columns[1], "Дата", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut song.date)
+                        .desired_width(140.0)
+                        .hint_text("РРРР-ММ-ДД"),
+                );
+            });
 
-                song_property_row(&mut columns[0], "Слова", |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut song.words_by)
-                            .desired_width(300.0)
-                            .hint_text("автор слів"),
-                    );
-                });
-                song_property_row(&mut columns[1], "Музика", |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut song.music_by)
-                            .desired_width(300.0)
-                            .hint_text("автор музики"),
-                    );
-                });
+            song_property_row(&mut columns[0], "Слова", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut song.words_by)
+                        .desired_width(300.0)
+                        .hint_text("автор слів"),
+                );
+            });
+            song_property_row(&mut columns[1], "Музика", |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut song.music_by)
+                        .desired_width(300.0)
+                        .hint_text("автор музики"),
+                );
             });
         });
+    });
 }
 
 fn song_property_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
-        ui.add_sized([94.0, 22.0], egui::Label::new(label));
+        ui.add_sized(
+            [96.0, 22.0],
+            egui::Label::new(
+                RichText::new(label)
+                    .size(ui_theme::CAPTION_SIZE)
+                    .color(ui.style().visuals.weak_text_color()),
+            ),
+        );
         add(ui);
     });
-    ui.add_space(2.0);
+    ui.add_space(4.0);
 }
 
 #[derive(Clone, Copy)]
@@ -1123,201 +1341,169 @@ fn song_block_editor(
             }
         }
     };
-    let fill = if visuals.dark_mode {
-        egui::Color32::from_rgb(34, 34, 34)
-    } else {
-        egui::Color32::from_rgb(249, 249, 249)
-    };
     let mut action = None;
 
-    egui::Frame::new()
-        .fill(fill)
-        .stroke(egui::Stroke::new(1.0_f32, ui_theme::card_stroke(visuals)))
-        .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.push_id(("song-block", index), |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let (badge, _) =
-                        ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
-                    ui.painter().rect_filled(
-                        badge,
-                        egui::CornerRadius::same(6),
-                        kind_color.gamma_multiply(0.18),
-                    );
-                    ui.painter().text(
-                        badge.center(),
-                        egui::Align2::CENTER_CENTER,
-                        match block.kind {
-                            StanzaKind::Chorus | StanzaKind::ChorusWithVerse => "↻",
-                            StanzaKind::Slide => "▣",
-                            _ => "♪",
-                        },
-                        egui::FontId::proportional(14.0),
-                        kind_color,
-                    );
+    widgets::inset(ui, |ui| {
+        ui.push_id(("song-block", index), |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (badge, _) =
+                    ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+                ui.painter().rect_filled(
+                    badge,
+                    egui::CornerRadius::same(ui_theme::RADIUS_MD),
+                    kind_color.gamma_multiply(0.18),
+                );
+                let kind_icon = match block.kind {
+                    StanzaKind::Chorus | StanzaKind::ChorusWithVerse => icons::REFRESH,
+                    StanzaKind::Slide => icons::SLIDESHOW,
+                    _ => icons::MUSIC,
+                };
+                ui.painter().text(
+                    badge.center(),
+                    egui::Align2::CENTER_CENTER,
+                    kind_icon.glyph(),
+                    kind_icon.font(14.0),
+                    kind_color,
+                );
+                ui.add_space(2.0);
 
-                    let mut selected = block.kind;
-                    egui::ComboBox::from_id_salt(("song-block-kind", index))
-                        .width(170.0)
-                        .selected_text(block.kind.label_uk())
-                        .show_ui(ui, |ui| {
-                            for kind in [
-                                StanzaKind::Verse,
-                                StanzaKind::Chorus,
-                                StanzaKind::Slide,
-                                StanzaKind::VerseWithChorus,
-                                StanzaKind::ChorusWithVerse,
-                            ] {
-                                ui.selectable_value(&mut selected, kind, kind.label_uk());
-                            }
-                        });
-                    if selected != block.kind {
-                        block.kind = selected;
-                        block.marker = selected.default_marker().to_string();
-                    }
-                    ui.add(
-                        egui::TextEdit::singleline(&mut block.title)
-                            .desired_width(110.0)
-                            .hint_text("підпис"),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .small_button("🗑")
-                            .on_hover_text("Видалити блок")
-                            .clicked()
-                        {
-                            action = Some(BlockAction::Remove);
-                        }
-                        if ui
-                            .small_button("Копія")
-                            .on_hover_text("Дублювати блок")
-                            .clicked()
-                        {
-                            action = Some(BlockAction::Duplicate);
-                        }
-                        if ui
-                            .add_enabled(index + 1 < count, egui::Button::new("↓").small())
-                            .on_hover_text("Перемістити нижче")
-                            .clicked()
-                        {
-                            action = Some(BlockAction::MoveDown);
-                        }
-                        if ui
-                            .add_enabled(index > 0, egui::Button::new("↑").small())
-                            .on_hover_text("Перемістити вище")
-                            .clicked()
-                        {
-                            action = Some(BlockAction::MoveUp);
+                let mut selected = block.kind;
+                egui::ComboBox::from_id_salt(("song-block-kind", index))
+                    .width(170.0)
+                    .selected_text(block.kind.label_uk())
+                    .show_ui(ui, |ui| {
+                        for kind in [
+                            StanzaKind::Verse,
+                            StanzaKind::Chorus,
+                            StanzaKind::Slide,
+                            StanzaKind::VerseWithChorus,
+                            StanzaKind::ChorusWithVerse,
+                        ] {
+                            ui.selectable_value(&mut selected, kind, kind.label_uk());
                         }
                     });
-                });
-                ui.add_space(2.0);
-                let rows = block.text.lines().count().clamp(3, 10);
-                let hint = match block.kind {
-                    StanzaKind::Chorus | StanzaKind::ChorusWithVerse => "Текст приспіву",
-                    StanzaKind::Slide => "Текст слайда або вставки",
-                    _ => "Текст куплета",
-                };
-                ui.add(
-                    egui::TextEdit::multiline(&mut block.text)
-                        .desired_rows(rows)
-                        .desired_width(f32::INFINITY)
-                        .hint_text(hint),
-                );
-                if !block.marker.is_empty() {
-                    ui.label(
-                        RichText::new(format!("Позначка у файлі: {}", block.marker_line()))
-                            .small()
-                            .weak(),
-                    );
+                if selected != block.kind {
+                    block.kind = selected;
+                    block.marker = selected.default_marker().to_string();
                 }
+                ui.add(
+                    egui::TextEdit::singleline(&mut block.title)
+                        .desired_width(110.0)
+                        .hint_text("підпис"),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    if widgets::danger_icon_action(ui, icons::DELETE, "Видалити блок", true)
+                        .clicked()
+                    {
+                        action = Some(BlockAction::Remove);
+                    }
+                    if widgets::icon_action(ui, icons::COPY, "Дублювати блок", false, true)
+                        .clicked()
+                    {
+                        action = Some(BlockAction::Duplicate);
+                    }
+                    if widgets::icon_action(
+                        ui,
+                        icons::CHEVRON_DOWN,
+                        "Перемістити нижче",
+                        false,
+                        index + 1 < count,
+                    )
+                    .clicked()
+                    {
+                        action = Some(BlockAction::MoveDown);
+                    }
+                    if widgets::icon_action(
+                        ui,
+                        icons::CHEVRON_UP,
+                        "Перемістити вище",
+                        false,
+                        index > 0,
+                    )
+                    .clicked()
+                    {
+                        action = Some(BlockAction::MoveUp);
+                    }
+                });
             });
+            ui.add_space(2.0);
+            let rows = block.text.lines().count().clamp(3, 10);
+            let hint = match block.kind {
+                StanzaKind::Chorus | StanzaKind::ChorusWithVerse => "Текст приспіву",
+                StanzaKind::Slide => "Текст слайда або вставки",
+                _ => "Текст куплета",
+            };
+            ui.add(
+                egui::TextEdit::multiline(&mut block.text)
+                    .desired_rows(rows)
+                    .desired_width(f32::INFINITY)
+                    .hint_text(hint),
+            );
+            if !block.marker.is_empty() {
+                ui.label(
+                    RichText::new(format!("Позначка у файлі: {}", block.marker_line()))
+                        .size(ui_theme::CAPTION_SIZE)
+                        .weak(),
+                );
+            }
         });
-    ui.add_space(2.0);
+    });
+    ui.add_space(ui_theme::SPACE_2);
     action
 }
 
 fn paintable_song_preview(ui: &mut egui::Ui, song: &Song, stanzas: &[String], app: &mut App) {
     let mut project_index: Option<usize> = None;
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Слайди проєкції").strong());
-        ui.label(
-            RichText::new(format!("{} · натисніть ▶, щоб показати", stanzas.len()))
-                .small()
-                .weak(),
+    widgets::section_header(ui, "Слайди проєкції", &format!("{}", stanzas.len()));
+    ui.add_space(2.0);
+    ui.label(
+        RichText::new("Натисніть значок відтворення, щоб показати слайд із цього місця.")
+            .size(ui_theme::CAPTION_SIZE)
+            .weak(),
+    );
+    ui.add_space(ui_theme::SPACE_2);
+    if stanzas.is_empty() {
+        widgets::empty_state(
+            ui,
+            icons::MUSIC,
+            "Текст порожній",
+            "У пісні ще немає тексту.",
         );
-    });
-    egui::ScrollArea::vertical()
-        .id_salt("song-preview")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            if stanzas.is_empty() {
-                ui.add_space(8.0);
-                ui.label(RichText::new("У пісні ще немає тексту.").weak());
-            }
-            for (index, stanza) in stanzas.iter().enumerate() {
-                let mut lines = stanza.lines();
-                let first = lines.next().unwrap_or_default();
-                let (title, body) = if stanza_marker(first).is_some() {
-                    (first.to_string(), lines.collect::<Vec<_>>().join("\n"))
-                } else {
-                    (format!("Слайд {}", index + 1), stanza.clone())
-                };
-                let response = egui::Frame::new()
-                    .fill(ui.visuals().faint_bg_color)
-                    .stroke(egui::Stroke::new(
-                        1.0_f32,
-                        ui_theme::card_stroke(&ui.style().visuals),
-                    ))
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::same(10))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            let (badge, _) = ui
-                                .allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
-                            ui.painter().rect_filled(
-                                badge,
-                                egui::CornerRadius::same(7),
-                                ui.visuals().selection.bg_fill.gamma_multiply(0.18),
-                            );
-                            ui.painter().text(
-                                badge.center(),
-                                egui::Align2::CENTER_CENTER,
-                                (index + 1).to_string(),
-                                egui::FontId::proportional(12.0),
-                                ui.visuals().selection.bg_fill,
-                            );
-                            ui.vertical(|ui| {
-                                ui.label(RichText::new(title).strong().size(13.5));
-                                if !body.trim().is_empty() {
-                                    ui.label(
-                                        RichText::new(body.trim())
-                                            .font(egui::FontId::proportional(14.0)),
-                                    );
-                                }
-                            });
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .small_button("▶")
-                                        .on_hover_text("Проєктувати цей слайд")
-                                        .clicked()
-                                    {
-                                        project_index = Some(index);
-                                    }
-                                },
-                            );
-                        });
-                    })
-                    .response;
-                response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                ui.add_space(2.0);
-            }
+    }
+    for (index, stanza) in stanzas.iter().enumerate() {
+        let mut lines = stanza.lines();
+        let first = lines.next().unwrap_or_default();
+        let (title, body) = if stanza_marker(first).is_some() {
+            (first.to_string(), lines.collect::<Vec<_>>().join("\n"))
+        } else {
+            (format!("Слайд {}", index + 1), stanza.clone())
+        };
+        let _ = widgets::inset(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                widgets::badge(ui, &(index + 1).to_string());
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(title).strong().size(13.5));
+                    if !body.trim().is_empty() {
+                        ui.label(
+                            RichText::new(body.trim())
+                                .font(egui::FontId::proportional(ui_theme::BODY_SIZE)),
+                        );
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::icon_action(ui, icons::PLAY, "Проєктувати цей слайд", false, true)
+                        .clicked()
+                    {
+                        project_index = Some(index);
+                    }
+                });
+            });
         });
+        ui.add_space(ui_theme::SPACE_2);
+    }
     if let Some(index) = project_index {
         app.project_song(song, index);
         app.tab = Tab::Songs;

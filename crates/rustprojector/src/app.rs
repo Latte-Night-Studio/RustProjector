@@ -6,7 +6,7 @@ use crate::remote::RemoteService;
 use crate::settings_ui::SettingsPage;
 use crate::songs_ui;
 use crate::ui_theme;
-use crate::widgets;
+use crate::widgets::{self, ButtonKind};
 use eframe::egui::{self, Key, ViewportBuilder, ViewportCommand, ViewportId};
 use rp_core::theme::ThemeInfo;
 use rp_core::{
@@ -651,7 +651,6 @@ impl App {
     fn top_bar(&mut self, ctx: &egui::Context) {
         let visuals = ctx.style().visuals.clone();
         let chrome = ui_theme::chrome_fill(&visuals);
-        let card = ui_theme::card_fill(&visuals);
         let border = ui_theme::card_stroke(&visuals);
         let accent = ui_theme::accent(&visuals);
 
@@ -829,70 +828,134 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(12, 6)),
             )
             .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(card)
-                    .stroke(egui::Stroke::new(1.0_f32, border))
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::symmetric(10, 6))
-                    .show(ui, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui
-                                .button(if self.projector_open {
-                                    "Проєктор увімкнено"
-                                } else {
-                                    "Запустити проєктор"
-                                })
-                                .clicked()
-                            {
-                                self.projector_open = !self.projector_open;
-                                if !self.projector_open {
-                                    self.stop_projection();
-                                }
-                            }
-                            if ui
-                                .checkbox(&mut self.projector_fullscreen, "На весь екран")
-                                .changed()
-                            {
-                                ctx.send_viewport_cmd_to(
-                                    ViewportId::from_hash_of("rustprojector-projector"),
-                                    ViewportCommand::Fullscreen(self.projector_fullscreen),
-                                );
-                            }
-                            let mut black = self.presentation.black;
-                            if ui.checkbox(&mut black, "Чорний екран").changed() {
-                                self.presentation.black = black;
-                            }
-                            ui.separator();
-                            if ui.button("⏮").on_hover_text("Попередній слайд").clicked()
-                            {
-                                self.presentation.previous();
-                            }
-                            if ui.button("⏭").on_hover_text("Наступний слайд").clicked()
-                            {
-                                self.presentation.next();
-                            }
-                            if ui.button("⏹").on_hover_text("Зупинити проєкцію").clicked()
-                            {
-                                self.stop_projection();
-                            }
-                            ui.separator();
-                            if self.presentation.is_empty() {
-                                ui.label(egui::RichText::new("Нічого не проєктується").weak());
+                widgets::command_bar(ui, |ui| {
+                    let (dot, state) = if self.projector_open {
+                        (ui_theme::success(&visuals), "увімкнено")
+                    } else {
+                        (visuals.weak_text_color(), "вимкнено")
+                    };
+                    let (dot_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot_rect.center(), 4.0, dot);
+                    ui.label(egui::RichText::new("Проєктор").strong());
+                    ui.label(egui::RichText::new(state).weak());
+                    ui.add_space(2.0);
+
+                    if !self.projector_open {
+                        if widgets::icon_button(
+                            ui,
+                            icons::PLAY,
+                            "Запустити проєктор",
+                            ButtonKind::Primary,
+                        )
+                        .clicked()
+                        {
+                            self.projector_open = true;
+                        }
+                    } else if widgets::icon_button(
+                        ui,
+                        icons::STOP,
+                        "Зупинити проєктор",
+                        ButtonKind::Secondary,
+                    )
+                    .on_hover_text("Закрити вікно проєкції")
+                    .clicked()
+                    {
+                        self.projector_open = false;
+                        self.stop_projection();
+                    }
+
+                    ui.add_space(2.0);
+                    let has_slides = !self.presentation.is_empty();
+                    let can_transport = self.projector_open && has_slides;
+                    if widgets::icon_action(
+                        ui,
+                        icons::CHEVRON_LEFT,
+                        "Попередній слайд",
+                        false,
+                        can_transport,
+                    )
+                    .clicked()
+                    {
+                        self.presentation.previous();
+                    }
+                    if widgets::icon_action(
+                        ui,
+                        icons::CHEVRON_RIGHT,
+                        "Наступний слайд",
+                        false,
+                        can_transport,
+                    )
+                    .clicked()
+                    {
+                        self.presentation.next();
+                    }
+                    if widgets::icon_action(
+                        ui,
+                        icons::STOP,
+                        "Зупинити проєкцію",
+                        false,
+                        can_transport,
+                    )
+                    .clicked()
+                    {
+                        self.stop_projection();
+                    }
+
+                    ui.add_space(2.0);
+                    if widgets::toggle_chip(
+                        ui,
+                        Some(icons::FULLSCREEN),
+                        "На весь екран",
+                        self.projector_fullscreen,
+                        true,
+                        "Розгорнути вікно проєкції на весь екран",
+                    )
+                    .clicked()
+                    {
+                        self.projector_fullscreen = !self.projector_fullscreen;
+                        ctx.send_viewport_cmd_to(
+                            ViewportId::from_hash_of("rustprojector-projector"),
+                            ViewportCommand::Fullscreen(self.projector_fullscreen),
+                        );
+                    }
+                    if widgets::toggle_chip(
+                        ui,
+                        Some(icons::BRIGHTNESS),
+                        "Чорний екран",
+                        self.presentation.black,
+                        can_transport,
+                        "Тимчасово затемнити екран проєкції",
+                    )
+                    .clicked()
+                    {
+                        self.presentation.black = !self.presentation.black;
+                    }
+
+                    ui.separator();
+                    if self.presentation.is_empty() {
+                        ui.label(
+                            egui::RichText::new(if self.projector_open {
+                                "Проєктор відкрито · очікування слайдів"
                             } else {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} — {}",
-                                        self.presentation.source,
-                                        self.presentation.counter()
-                                    ))
-                                    .strong(),
-                                );
-                                if let Some(current) = self.presentation.current() {
-                                    ui.label(egui::RichText::new(current.label()).weak());
-                                }
-                            }
-                        });
-                    });
+                                "Нічого не проєктується"
+                            })
+                            .weak(),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} — {}",
+                                self.presentation.source,
+                                self.presentation.counter()
+                            ))
+                            .strong(),
+                        );
+                        if let Some(current) = self.presentation.current() {
+                            ui.label(egui::RichText::new(current.label()).weak());
+                        }
+                    }
+                });
             });
     }
 
@@ -1045,16 +1108,43 @@ impl App {
                 );
                 ui.horizontal(|ui| {
                     if let Some(error) = self.error.clone() {
+                        let (dot_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
+                        ui.painter().circle_filled(
+                            dot_rect.center(),
+                            4.0,
+                            ui_theme::danger(&visuals),
+                        );
                         ui.label(
                             egui::RichText::new(error)
                                 .color(visuals.error_fg_color)
                                 .size(12.5),
                         );
-                        if ui.small_button("Закрити").clicked() {
+                        if widgets::icon_action(
+                            ui,
+                            icons::CLOSE,
+                            "Закрити повідомлення",
+                            false,
+                            true,
+                        )
+                        .clicked()
+                        {
                             self.error = None;
                         }
                     } else {
-                        ui.label(egui::RichText::new(&self.status).size(12.5));
+                        let (dot_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
+                        ui.painter().circle_filled(
+                            dot_rect.center(),
+                            3.5,
+                            ui_theme::accent(&visuals),
+                        );
+                        let text = if self.status.trim().is_empty() {
+                            "Готово"
+                        } else {
+                            self.status.as_str()
+                        };
+                        ui.label(egui::RichText::new(text).size(12.5));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
@@ -1087,72 +1177,123 @@ impl App {
         let mut install = false;
         let mut dismiss = false;
         let mut open_release = false;
+        let visuals = ctx.style().visuals.clone();
+        let chrome = ui_theme::chrome_fill(&visuals);
+        let border = ui_theme::card_stroke(&visuals);
+        let success = ui_theme::success(&visuals);
+        let danger = ui_theme::danger(&visuals);
+        let accent = ui_theme::accent(&visuals);
 
-        egui::TopBottomPanel::bottom("update_bar").show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if self.update.downloading {
-                    ui.spinner();
-                    ui.label("Завантаження оновлення…");
-                    return;
-                }
-                if self.update.ready.is_some() {
-                    ui.label(
-                        egui::RichText::new("Оновлення завантажено.")
-                            .color(egui::Color32::LIGHT_GREEN),
-                    );
-                    if ui
-                        .add_enabled(
+        egui::TopBottomPanel::bottom("update_bar")
+            .frame(
+                egui::Frame::new()
+                    .fill(chrome)
+                    .inner_margin(egui::Margin::symmetric(14, 7)),
+            )
+            .show(ctx, |ui| {
+                let rect = ui.max_rect();
+                ui.painter().hline(
+                    egui::Rangef::new(rect.left() - 14.0, rect.right() + 14.0),
+                    rect.top() - 7.0,
+                    egui::Stroke::new(1.0_f32, border),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                    if self.update.downloading {
+                        ui.spinner();
+                        ui.label(
+                            egui::RichText::new("Завантаження оновлення…")
+                                .size(ui_theme::CAPTION_SIZE),
+                        );
+                        return;
+                    }
+                    if self.update.ready.is_some() {
+                        let (dot, _) =
+                            ui.allocate_exact_size(egui::vec2(8.0, 16.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 3.5, success);
+                        ui.label(
+                            egui::RichText::new("Оновлення завантажено.")
+                                .size(ui_theme::CAPTION_SIZE)
+                                .color(success)
+                                .strong(),
+                        );
+                        if widgets::icon_button_enabled(
+                            ui,
+                            icons::UPDATE,
+                            "Перезапустити та встановити",
+                            ButtonKind::Primary,
                             self.update.can_install(),
-                            egui::Button::new("Перезапустити та встановити"),
+                        )
+                        .on_disabled_hover_text("Зачекайте завершення перевірки")
+                        .clicked()
+                        {
+                            install = true;
+                        }
+                        if widgets::button(ui, "Пізніше", ButtonKind::Secondary).clicked() {
+                            dismiss = true;
+                        }
+                        return;
+                    }
+                    if let Some(error) = self.update.error.clone() {
+                        let (dot, _) =
+                            ui.allocate_exact_size(egui::vec2(8.0, 16.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 3.5, danger);
+                        ui.label(
+                            egui::RichText::new(format!("Помилка оновлення: {error}"))
+                                .size(ui_theme::CAPTION_SIZE)
+                                .color(danger),
+                        );
+                        if widgets::icon_button(
+                            ui,
+                            icons::REFRESH,
+                            "Повторити",
+                            ButtonKind::Primary,
                         )
                         .clicked()
-                    {
-                        install = true;
-                    }
-                    if ui.button("Пізніше").clicked() {
-                        dismiss = true;
-                    }
-                    return;
-                }
-                if let Some(error) = self.update.error.clone() {
-                    ui.label(
-                        egui::RichText::new(format!("Помилка оновлення: {error}"))
-                            .color(egui::Color32::LIGHT_RED),
-                    );
-                    if ui.button("Повторити").clicked() {
-                        if self.update.info.is_some() {
-                            download = true;
-                        } else {
-                            check = true;
+                        {
+                            if self.update.info.is_some() {
+                                download = true;
+                            } else {
+                                check = true;
+                            }
                         }
+                        if widgets::button(ui, "Закрити", ButtonKind::Secondary).clicked() {
+                            dismiss = true;
+                        }
+                        return;
                     }
-                    if ui.button("Закрити").clicked() {
-                        dismiss = true;
-                    }
-                    return;
-                }
-                if let Some(info) = self.update.info.clone() {
-                    ui.label(
-                        egui::RichText::new(format!("Доступне оновлення v{}.", info.version))
-                            .strong(),
-                    );
-                    if ui.button("Оновити").clicked() {
-                        download = true;
-                    }
-                    if ui
-                        .button("Що нового?")
+                    if let Some(info) = self.update.info.clone() {
+                        let (dot, _) =
+                            ui.allocate_exact_size(egui::vec2(8.0, 16.0), egui::Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 3.5, accent);
+                        ui.label(
+                            egui::RichText::new(format!("Доступне оновлення v{}.", info.version))
+                                .size(ui_theme::CAPTION_SIZE)
+                                .strong(),
+                        );
+                        if widgets::icon_button(ui, icons::DOWNLOAD, "Оновити", ButtonKind::Primary)
+                            .clicked()
+                        {
+                            download = true;
+                        }
+                        if widgets::icon_button(
+                            ui,
+                            icons::LINK,
+                            "Що нового?",
+                            ButtonKind::Secondary,
+                        )
                         .on_hover_text(&info.page_url)
                         .clicked()
-                    {
-                        open_release = true;
+                        {
+                            open_release = true;
+                        }
+                        if widgets::button(ui, "Пізніше", ButtonKind::Secondary).clicked() {
+                            dismiss = true;
+                        }
+                        return;
                     }
-                    if ui.button("Пізніше").clicked() {
-                        dismiss = true;
-                    }
-                    return;
-                }
+                });
             });
-        });
 
         if open_release {
             if let Some(info) = &self.update.info {
@@ -1261,14 +1402,13 @@ impl App {
             return;
         }
         let mut open = self.about_open;
-        let visuals = ctx.style().visuals.clone();
         egui::Modal::new(egui::Id::new("about-modal"))
             .frame(widgets::dialog_frame(ctx))
             .show(ctx, |ui| {
                 ui.set_width(widgets::dialog_width(ctx, 480.0));
                 if widgets::dialog_header(
                     ui,
-                    "R",
+                    icons::INFO,
                     "RustProjector",
                     &format!("Версія {}", rp_core::APP_VERSION),
                 ) {
@@ -1278,29 +1418,55 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(20, 16))
                     .show(ui, |ui| {
                         ui.label("Церковна програма проєкції з українським інтерфейсом.");
-                        ui.label("Натхненна SoftProjector 2 і написана незалежно на Rust.");
-                        ui.add_space(8.0);
-                        ui.separator();
-                        ui.add_space(8.0);
-                        ui.label("Власний формат даних RustProjector (SQLite, схема 3).");
-                        ui.label(format!("База даних: {}", self.db.path().display()));
-                        ui.label("Ліцензія: GPL-3.0-or-later");
-                    });
-                widgets::dialog_footer(ui, |ui| {
-                    if ui.button("Сторінка проєкту на GitHub").clicked() {
-                        widgets::open_external(
-                            "https://github.com/Latte-Night-Studio/RustProjector",
+                        ui.label(
+                            egui::RichText::new(
+                                "Натхненна SoftProjector 2 і написана незалежно на Rust.",
+                            )
+                            .weak(),
                         );
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(widgets::accent_button("Закрити", &visuals))
+                        ui.add_space(ui_theme::SPACE_3);
+                        widgets::inset(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(
+                                egui::RichText::new("Дані")
+                                    .size(ui_theme::CAPTION_SIZE)
+                                    .weak(),
+                            );
+                            ui.add_space(2.0);
+                            ui.label("Власний формат даних RustProjector (SQLite, схема 3).");
+                            ui.label(format!("База даних: {}", self.db.path().display()));
+                        });
+                        ui.add_space(ui_theme::SPACE_2);
+                        ui.label(
+                            egui::RichText::new("Ліцензія: GPL-3.0-or-later")
+                                .size(ui_theme::CAPTION_SIZE)
+                                .weak(),
+                        );
+                    });
+                widgets::dialog_footer_split(
+                    ui,
+                    |ui| {
+                        if widgets::icon_button(
+                            ui,
+                            icons::LINK,
+                            "Сторінка проєкту на GitHub",
+                            ButtonKind::Subtle,
+                        )
+                        .clicked()
+                        {
+                            widgets::open_external(
+                                "https://github.com/Latte-Night-Studio/RustProjector",
+                            );
+                        }
+                    },
+                    |ui| {
+                        if widgets::icon_button(ui, icons::CHECK, "Закрити", ButtonKind::Primary)
                             .clicked()
                         {
                             open = false;
                         }
-                    });
-                });
+                    },
+                );
             });
         self.about_open = open;
     }

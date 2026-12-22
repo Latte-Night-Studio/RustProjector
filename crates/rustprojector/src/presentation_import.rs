@@ -5,6 +5,7 @@
 //! its automation interface, and HTML pages are captured by the Edge/Chromium
 //! headless renderer that ships with Windows.
 
+use crate::icons::{self, Icon};
 use rp_core::slideshow::{make_slide_item, SlideShowItem};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -31,11 +32,11 @@ impl PresentationKind {
         }
     }
 
-    pub fn icon(self) -> &'static str {
+    pub fn icon(self) -> Icon {
         match self {
-            Self::Image => "🖼",
-            Self::PowerPoint => "📊",
-            Self::Html => "🌐",
+            Self::Image => icons::PHOTO,
+            Self::PowerPoint => icons::PAGE,
+            Self::Html => icons::GLOBE,
         }
     }
 }

@@ -2,9 +2,10 @@
 
 use crate::app::{App, Tab};
 use crate::bible_catalog::CatalogTranslation;
+use crate::icons;
 use crate::project::{Projected, TextSlide, TextStyle};
 use crate::ui_theme;
-use crate::widgets;
+use crate::widgets::{self, ButtonKind};
 use eframe::egui::{self, RichText};
 use rp_core::bible::{build_verse_and_caption, BibleHistory};
 use rp_core::import_export::{export_bible, import_bible};
@@ -12,19 +13,99 @@ use rp_core::{BibleSession, ScheduleItem};
 
 impl App {
     pub fn bible_tab(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.heading("Біблія");
-            ui.separator();
-            ui.label("Версія:");
-            let version_name = self
-                .bible_versions
-                .iter()
-                .find(|v| v.id == self.bible_version_id)
-                .map(|v| v.name.clone())
-                .unwrap_or_else(|| "Біблію не завантажено".into());
+        let version_name = self
+            .bible_versions
+            .iter()
+            .find(|v| v.id == self.bible_version_id)
+            .map(|v| v.name.clone())
+            .unwrap_or_else(|| "Біблію не завантажено".into());
+        let selected_count = self.bible_selection.len();
+        let has_selection = selected_count > 0;
+        let subtitle = if self.bible_versions.is_empty() {
+            "Не встановлено жодного перекладу".to_string()
+        } else {
+            format!("{version_name} · вибрано віршів: {selected_count}")
+        };
+
+        widgets::page_header(ui, "Біблія", &subtitle, |ui| {
+            if widgets::icon_button_enabled(
+                ui,
+                icons::PLAY,
+                &format!("Проєктувати ({selected_count})"),
+                ButtonKind::Primary,
+                has_selection,
+            )
+            .on_disabled_hover_text("Виберіть вірші або натисніть «Вибрати розділ»")
+            .on_hover_text("Проєктувати вибрані вірші")
+            .clicked()
+            {
+                self.project_bible_selection();
+            }
+            if widgets::icon_button_enabled(
+                ui,
+                icons::CALENDAR,
+                "До розкладу",
+                ButtonKind::Secondary,
+                has_selection,
+            )
+            .on_disabled_hover_text("Виберіть вірші, щоб додати їх до розкладу")
+            .clicked()
+            {
+                self.add_bible_to_schedule();
+            }
+            if widgets::icon_button(ui, icons::GLOBE, "Каталог", ButtonKind::Secondary)
+                .on_hover_text("Каталог перекладів Біблії")
+                .clicked()
+            {
+                self.bible_catalog.open = true;
+                self.bible_catalog.ensure_loaded();
+            }
+        });
+
+        ui.add_space(ui_theme::SPACE_3);
+
+        if self.bible_versions.is_empty() {
+            widgets::card(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                widgets::empty_state(
+                    ui,
+                    icons::LIBRARY,
+                    "Біблію не встановлено",
+                    "Відкрийте каталог перекладів, щоб завантажити переклад, або імпортуйте файл .rpbible.",
+                );
+                ui.vertical_centered(|ui| {
+                    if widgets::icon_button(
+                        ui,
+                        icons::GLOBE,
+                        "Відкрити каталог перекладів...",
+                        ButtonKind::Primary,
+                    )
+                    .clicked()
+                    {
+                        self.bible_catalog.open = true;
+                        self.bible_catalog.ensure_loaded();
+                    }
+                    if widgets::icon_button(
+                        ui,
+                        icons::DOWNLOAD,
+                        "Імпортувати .rpbible...",
+                        ButtonKind::Secondary,
+                    )
+                    .clicked()
+                    {
+                        self.import_bible_dialog();
+                    }
+                });
+                ui.add_space(14.0);
+            });
+            return;
+        }
+
+        widgets::command_bar(ui, |ui| {
+            ui.label(RichText::new("Версія").weak());
             egui::ComboBox::from_id_salt("bible-version")
-                .selected_text(version_name)
-                .width(240.0)
+                .selected_text(version_name.clone())
+                .width(280.0)
                 .show_ui(ui, |ui| {
                     for version in &self.bible_versions {
                         if ui
@@ -39,56 +120,61 @@ impl App {
                         }
                     }
                 });
-            if ui.button("📥 Імпортувати Біблію...").clicked() {
+            if widgets::icon_button(ui, icons::DOWNLOAD, "Імпортувати...", ButtonKind::Secondary)
+                .on_hover_text("Імпортувати файл .rpbible")
+                .clicked()
+            {
                 self.import_bible_dialog();
             }
-            if ui.button("🌐 Каталог перекладів...").clicked() {
-                self.bible_catalog.open = true;
-                self.bible_catalog.ensure_loaded();
-            }
-            if ui.button("Керування версіями...").clicked() {
+            if widgets::icon_button(
+                ui,
+                icons::SETTINGS,
+                "Керування версіями...",
+                ButtonKind::Secondary,
+            )
+            .clicked()
+            {
                 self.selected_bible_version = self.bible_version_id;
                 self.bible_confirm_delete = 0;
                 self.show_bible_manager = true;
             }
-            ui.separator();
-            if ui.button("▶ Проєктувати вибране").clicked() {
-                self.project_bible_selection();
-            }
-            if ui.button("Додати до розкладу").clicked() {
-                self.add_bible_to_schedule();
-            }
         });
 
-        if self.bible_versions.is_empty() {
-            ui.separator();
-            ui.label(
-                RichText::new(
-                    "Не встановлено жодної версії Біблії. Відкрийте «Каталог перекладів...», \
-                     щоб завантажити переклад, або імпортуйте файл .rpbible.",
-                )
-                .color(egui::Color32::YELLOW),
-            );
-            return;
-        }
+        ui.add_space(ui_theme::SPACE_2);
 
         let Some(session) = self.bible_session.as_ref() else {
-            ui.label("Завантаження Біблії...");
+            widgets::card(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.add_space(ui_theme::SPACE_6);
+                ui.vertical_centered(|ui| {
+                    ui.spinner();
+                    ui.add_space(ui_theme::SPACE_2);
+                    ui.label("Завантаження Біблії...");
+                });
+                ui.add_space(ui_theme::SPACE_6);
+            });
             return;
         };
 
         let books = session.books.clone();
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label("Книга:");
-            let current_book_name = books
-                .iter()
-                .find(|b| b.book_id == self.bible_book)
-                .map(|b| b.book.clone())
-                .unwrap_or_else(|| "—".into());
+        let current_book_name = books
+            .iter()
+            .find(|b| b.book_id == self.bible_book)
+            .map(|b| b.book.clone())
+            .unwrap_or_else(|| "—".into());
+        let max_chapter = books
+            .iter()
+            .find(|b| b.book_id == self.bible_book)
+            .map(|b| b.chapter_count.max(1))
+            .unwrap_or(1);
+        let chapter = self.bible_chapter;
+        let book_id = self.bible_book;
+
+        widgets::command_bar(ui, |ui| {
+            ui.label(RichText::new("Книга").weak());
             egui::ComboBox::from_id_salt("bible-book")
                 .selected_text(current_book_name)
-                .width(220.0)
+                .width(200.0)
                 .show_ui(ui, |ui| {
                     for book in &books {
                         if ui
@@ -103,13 +189,16 @@ impl App {
                         }
                     }
                 });
-
-            let max_chapter = books
-                .iter()
-                .find(|b| b.book_id == self.bible_book)
-                .map(|b| b.chapter_count.max(1))
-                .unwrap_or(1);
-            if ui.button("◀").clicked() {
+            ui.add_space(2.0);
+            if widgets::icon_action(
+                ui,
+                icons::CHEVRON_LEFT,
+                "Попередній розділ",
+                false,
+                self.bible_chapter > 1,
+            )
+            .clicked()
+            {
                 self.bible_chapter = (self.bible_chapter - 1).max(1);
             }
             ui.add(
@@ -117,45 +206,74 @@ impl App {
                     .range(1..=max_chapter)
                     .prefix("Розділ "),
             );
-            if ui.button("▶").clicked() {
+            if widgets::icon_action(
+                ui,
+                icons::CHEVRON_RIGHT,
+                "Наступний розділ",
+                false,
+                self.bible_chapter < max_chapter,
+            )
+            .clicked()
+            {
                 self.bible_chapter = (self.bible_chapter + 1).min(max_chapter);
             }
             ui.separator();
-            ui.label(format!("Вибрано віршів: {}", self.bible_selection.len()));
-            if ui.button("Вибрати розділ").clicked() {
+            widgets::badge(ui, &format!("Вибрано: {}", self.bible_selection.len()));
+            if widgets::button(ui, "Вибрати розділ", ButtonKind::Secondary)
+                .on_hover_text("Вибрати всі вірші поточного розділу")
+                .clicked()
+            {
                 if let Some(session) = self.bible_session.as_mut() {
                     let _ = session.chapter(self.bible_book, self.bible_chapter);
                     self.bible_selection = session.preview_id_list.clone();
                 }
             }
-            if ui.button("Очистити").clicked() {
+            if widgets::button_enabled(
+                ui,
+                "Очистити",
+                ButtonKind::Subtle,
+                !self.bible_selection.is_empty(),
+            )
+            .on_hover_text("Зняти виділення з усіх віршів")
+            .clicked()
+            {
                 self.bible_selection.clear();
             }
         });
 
-        let style = ui.style().clone();
+        ui.add_space(ui_theme::SPACE_3);
+
         ui.columns(2, |columns| {
-            columns[0].set_width(360.0);
-            egui::Frame::group(&style).show(&mut columns[0], |ui| {
-                ui.heading("Розділ");
+            widgets::card(&mut columns[0], |ui| {
+                ui.set_min_height(ui.available_height());
                 let (verses, ids) = if let Some(session) = self.bible_session.as_mut() {
-                    let verses = session.chapter(self.bible_book, self.bible_chapter);
+                    let verses = session.chapter(book_id, chapter);
                     (verses, session.preview_id_list.clone())
                 } else {
                     (Vec::new(), Vec::new())
                 };
+                widgets::section_header(
+                    ui,
+                    &format!("Розділ {chapter}"),
+                    &format!("{} віршів", verses.len()),
+                );
+                ui.add_space(ui_theme::SPACE_2);
                 egui::ScrollArea::vertical()
                     .id_salt("bible-verses")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if verses.is_empty() {
-                            ui.label(RichText::new("У цьому розділі немає віршів.").weak());
+                            widgets::empty_state(
+                                ui,
+                                icons::LIBRARY,
+                                "Немає віршів",
+                                "У цьому розділі немає віршів.",
+                            );
                         }
                         for (index, verse) in verses.iter().enumerate() {
                             let id = ids.get(index).cloned().unwrap_or_default();
                             let selected = self.bible_selection.contains(&id);
-                            let response =
-                                ui.selectable_label(selected, format!("{}. {}", index + 1, verse));
+                            let response = ui.selectable_label(selected, verse);
                             if response.clicked() {
                                 toggle_selection(&mut self.bible_selection, id);
                             }
@@ -163,51 +281,99 @@ impl App {
                     });
             });
 
-            egui::Frame::group(&style).show(&mut columns[1], |ui| {
-                ui.heading("Пошук");
+            widgets::card(&mut columns[1], |ui| {
+                ui.set_min_height(ui.available_height());
+                let result_count = self.bible_results.len();
+                let search_meta = if result_count > 0 {
+                    format!("{result_count} результатів")
+                } else {
+                    String::new()
+                };
+                widgets::section_header(ui, "Пошук", &search_meta);
+                ui.add_space(ui_theme::SPACE_2);
+                let mut add_id: Option<String> = None;
+                egui::ScrollArea::vertical()
+                    .id_salt("bible-search-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let response = ui.add(
-                        egui::TextEdit::singleline(&mut self.bible_search)
-                            .desired_width(260.0)
-                            .hint_text("слово або фраза"),
+                    let response = widgets::search_field(
+                        ui,
+                        &mut self.bible_search,
+                        "слово або фраза",
+                        260.0,
                     );
-                    let search = ui.button("🔍 Знайти").clicked()
-                        || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                    let search = widgets::icon_button(
+                        ui,
+                        icons::SEARCH,
+                        "Знайти",
+                        ButtonKind::Secondary,
+                    )
+                    .clicked()
+                        || (response.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                     if search {
                         self.run_bible_search();
                     }
                 });
+                ui.add_space(ui_theme::SPACE_1);
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.bible_all_words, "Усі слова");
-                    ui.checkbox(&mut self.bible_scope_current, "Лише поточний розділ");
-                    if !self.bible_results.is_empty() {
-                        ui.label(format!("Результатів: {}", self.bible_results.len()));
+                    if widgets::toggle_chip(
+                        ui,
+                        None,
+                        "Усі слова",
+                        self.bible_all_words,
+                        true,
+                        "Шукати всі слова в будь-якому порядку",
+                    )
+                    .clicked()
+                    {
+                        self.bible_all_words = !self.bible_all_words;
+                    }
+                    if widgets::toggle_chip(
+                        ui,
+                        None,
+                        "Лише поточний розділ",
+                        self.bible_scope_current,
+                        true,
+                        "Обмежити пошук поточним розділом",
+                    )
+                    .clicked()
+                    {
+                        self.bible_scope_current = !self.bible_scope_current;
                     }
                 });
+                ui.add_space(ui_theme::SPACE_1);
                 ui.separator();
+                ui.add_space(ui_theme::SPACE_1);
 
-                let mut add_id: Option<String> = None;
-                egui::ScrollArea::vertical()
-                    .id_salt("bible-search-results")
-                    .max_height(ui.available_height() - 8.0)
-                    .show(ui, |ui| {
-                        if self.bible_results.is_empty() {
-                            ui.label(
-                                RichText::new(
-                                    "Тут з'являться результати пошуку. Натисніть на результат, щоб додати вірш до вибраного.",
-                                )
-                                .weak(),
-                            );
-                        }
-                        for result in &self.bible_results {
-                            let label = format!(
-                                "{} {}:{}  {}",
-                                result.book, result.chapter, result.verse, result.verse_text
-                            );
-                            if ui.selectable_label(false, label).clicked() {
-                                add_id = Some(result.verse_id.clone());
-                            }
-                        }
+                if self.bible_results.is_empty() {
+                    let query = self.bible_search.trim();
+                    if query.is_empty() {
+                        widgets::empty_state(
+                            ui,
+                            icons::SEARCH,
+                            "Пошук по Біблії",
+                            "Введіть слово або фразу та натисніть «Знайти». Натисніть на результат, щоб додати вірш до вибраного.",
+                        );
+                    } else {
+                        widgets::empty_state(
+                            ui,
+                            icons::SEARCH,
+                            "Нічого не знайдено",
+                            "Спробуйте змінити запит або вимкнути обмеження пошуку.",
+                        );
+                    }
+                }
+                for result in &self.bible_results {
+                    let label = format!(
+                        "{} {}:{}  {}",
+                        result.book, result.chapter, result.verse, result.verse_text
+                    );
+                    if ui.selectable_label(false, label).clicked() {
+                        add_id = Some(result.verse_id.clone());
+                    }
+                }
                     });
                 if let Some(id) = add_id {
                     if let Some(session) = self.bible_session.as_ref() {
@@ -432,7 +598,7 @@ impl App {
                 ui.set_height(height);
                 if widgets::dialog_header(
                     ui,
-                    "📖",
+                    icons::LIBRARY,
                     "Версії Біблії",
                     &format!(
                         "{} версій · виберіть версію для експорту та керування",
@@ -449,225 +615,263 @@ impl App {
                         ui.set_height(body_height);
                         ui.columns(2, |columns| {
                             columns[0].set_width(300.0);
-                            egui::Frame::new()
-                                .fill(visuals.faint_bg_color)
-                                .stroke(egui::Stroke::new(1.0_f32, ui_theme::card_stroke(&visuals)))
-                                .corner_radius(egui::CornerRadius::same(9))
-                                .inner_margin(egui::Margin::same(10))
-                                .show(&mut columns[0], |ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut self.bible_manage_search)
-                                            .hint_text("Пошук версії")
-                                            .desired_width(f32::INFINITY),
-                                    );
-                                    ui.add_space(4.0);
-                                    egui::ScrollArea::vertical()
-                                        .id_salt("bible-manager-list")
-                                        .max_height(body_height - 40.0)
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| {
-                                            let mut shown = 0;
-                                            for version in &versions {
-                                                if !query.is_empty()
-                                                    && !version.name.to_lowercase().contains(&query)
-                                                    && !version
-                                                        .abbreviation
-                                                        .to_lowercase()
-                                                        .contains(&query)
-                                                {
-                                                    continue;
-                                                }
-                                                shown += 1;
-                                                let active = version.id == self.bible_version_id;
-                                                let label = if active {
-                                                    format!(
-                                                        "{} ({}) · активна",
-                                                        version.name, version.abbreviation
-                                                    )
-                                                } else {
-                                                    format!(
-                                                        "{} ({})",
-                                                        version.name, version.abbreviation
-                                                    )
-                                                };
-                                                if ui
-                                                    .selectable_label(version.id == selected, label)
-                                                    .clicked()
-                                                {
-                                                    self.selected_bible_version = version.id;
-                                                    self.bible_confirm_delete = 0;
-                                                }
+                            widgets::inset(&mut columns[0], |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.set_min_height(body_height - 24.0);
+                                widgets::search_field(
+                                    ui,
+                                    &mut self.bible_manage_search,
+                                    "Пошук версії",
+                                    ui.available_width(),
+                                );
+                                ui.add_space(ui_theme::SPACE_2);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("bible-manager-list")
+                                    .max_height((body_height - 84.0).max(120.0))
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        let mut shown = 0;
+                                        for version in &versions {
+                                            if !query.is_empty()
+                                                && !version.name.to_lowercase().contains(&query)
+                                                && !version
+                                                    .abbreviation
+                                                    .to_lowercase()
+                                                    .contains(&query)
+                                            {
+                                                continue;
                                             }
-                                            if shown == 0 {
-                                                ui.label(
-                                                    RichText::new(if versions.is_empty() {
-                                                        "Версій Біблії ще немає."
+                                            shown += 1;
+                                            let active = version.id == self.bible_version_id;
+                                            let subtitle = if active {
+                                                format!(
+                                                    "{} · активна",
+                                                    if version.abbreviation.trim().is_empty() {
+                                                        "—"
                                                     } else {
-                                                        "Нічого не знайдено."
-                                                    })
-                                                    .weak(),
-                                                );
+                                                        version.abbreviation.as_str()
+                                                    }
+                                                )
+                                            } else if version.abbreviation.trim().is_empty() {
+                                                "Без скорочення".to_string()
+                                            } else {
+                                                version.abbreviation.clone()
+                                            };
+                                            if widgets::list_row(
+                                                ui,
+                                                ("bible-version-row", version.id),
+                                                Some(icons::LIBRARY),
+                                                &version.name,
+                                                &subtitle,
+                                                version.id == selected,
+                                                |_| {},
+                                            )
+                                            .clicked()
+                                            {
+                                                self.selected_bible_version = version.id;
+                                                self.bible_confirm_delete = 0;
                                             }
-                                        });
-                                });
+                                        }
+                                        if shown == 0 {
+                                            widgets::empty_state(
+                                                ui,
+                                                icons::LIBRARY,
+                                                if versions.is_empty() {
+                                                    "Версій Біблії ще немає"
+                                                } else {
+                                                    "Нічого не знайдено"
+                                                },
+                                                if versions.is_empty() {
+                                                    "Імпортуйте .rpbible або відкрийте каталог перекладів."
+                                                } else {
+                                                    "Спробуйте змінити пошуковий запит."
+                                                },
+                                            );
+                                        }
+                                    });
+                            });
 
                             let selected_version = versions
                                 .iter()
                                 .find(|version| version.id == self.selected_bible_version)
                                 .cloned();
-                            egui::Frame::new().inner_margin(egui::Margin::same(4)).show(
-                                &mut columns[1],
-                                |ui| {
-                                    if let Some(version) = selected_version {
-                                        ui.horizontal(|ui| {
-                                            ui.heading(&version.name);
-                                            if version.id == self.bible_version_id {
-                                                ui.label(
-                                                    RichText::new("активна")
-                                                        .color(visuals.selection.bg_fill)
-                                                        .small()
-                                                        .strong(),
-                                                );
-                                            }
-                                        });
-                                        ui.horizontal_wrapped(|ui| {
+                            widgets::card(&mut columns[1], |ui| {
+                                ui.set_min_height(body_height - 24.0);
+                                let Some(version) = selected_version else {
+                                    widgets::empty_state(
+                                        ui,
+                                        icons::LIBRARY,
+                                        "Версію не вибрано",
+                                        "Виберіть версію Біблії у списку ліворуч, щоб відкрити її, експортувати або видалити.",
+                                    );
+                                    return;
+                                };
+                                let active = version.id == self.bible_version_id;
+                                widgets::section_header(
+                                    ui,
+                                    &version.name,
+                                    if active { "Активна" } else { "" },
+                                );
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Скорочення: {}{}",
+                                        if version.abbreviation.trim().is_empty() {
+                                            "—"
+                                        } else {
+                                            &version.abbreviation
+                                        },
+                                        if version.right_to_left {
+                                            " · справа наліво"
+                                        } else {
+                                            ""
+                                        }
+                                    ))
+                                    .size(ui_theme::CAPTION_SIZE)
+                                    .weak(),
+                                );
+                                ui.add_space(ui_theme::SPACE_2);
+                                ui.label(if version.information.trim().is_empty() {
+                                    "Опис не вказано."
+                                } else {
+                                    version.information.trim()
+                                });
+                                ui.add_space(ui_theme::SPACE_2);
+                                ui.separator();
+                                ui.add_space(ui_theme::SPACE_2);
+
+                                ui.horizontal_wrapped(|ui| {
+                                    if widgets::icon_button_enabled(
+                                        ui,
+                                        icons::CHECK,
+                                        "Відкрити в Біблії",
+                                        ButtonKind::Secondary,
+                                        !active,
+                                    )
+                                    .on_disabled_hover_text("Ця версія вже активна")
+                                    .clicked()
+                                    {
+                                        open_version = Some(version.id);
+                                    }
+                                    if widgets::icon_button(
+                                        ui,
+                                        icons::DELETE,
+                                        "Видалити",
+                                        ButtonKind::Danger,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.bible_confirm_delete = version.id;
+                                    }
+                                });
+                                if self.bible_confirm_delete == version.id {
+                                    ui.add_space(ui_theme::SPACE_2);
+                                    egui::Frame::new()
+                                        .fill(visuals.error_fg_color.gamma_multiply(0.10))
+                                        .stroke(egui::Stroke::new(
+                                            1.0_f32,
+                                            visuals.error_fg_color.gamma_multiply(0.5),
+                                        ))
+                                        .corner_radius(egui::CornerRadius::same(
+                                            ui_theme::RADIUS_LG,
+                                        ))
+                                        .inner_margin(egui::Margin::same(12))
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
                                             ui.label(
                                                 RichText::new(format!(
-                                                    "Скорочення: {}",
-                                                    if version.abbreviation.trim().is_empty() {
-                                                        "—"
-                                                    } else {
-                                                        &version.abbreviation
-                                                    }
+                                                    "Видалити версію «{}» без можливості \
+                                                     відновлення?",
+                                                    version.name
                                                 ))
-                                                .weak(),
+                                                .color(visuals.error_fg_color),
                                             );
-                                            if version.right_to_left {
-                                                ui.label(
-                                                    RichText::new("справа наліво").weak().small(),
-                                                );
-                                            }
-                                        });
-                                        ui.add_space(6.0);
-                                        if version.information.trim().is_empty() {
-                                            ui.label(RichText::new("Опис не вказано.").weak());
-                                        } else {
-                                            ui.label(&version.information);
-                                        }
-                                        ui.add_space(10.0);
-                                        ui.separator();
-                                        ui.add_space(8.0);
-
-                                        ui.horizontal_wrapped(|ui| {
-                                            if ui
-                                                .add_enabled(
-                                                    version.id != self.bible_version_id,
-                                                    widgets::accent_button(
-                                                        "Відкрити в Біблії",
-                                                        &visuals,
-                                                    ),
+                                            ui.add_space(ui_theme::SPACE_2);
+                                            ui.horizontal(|ui| {
+                                                if widgets::icon_button(
+                                                    ui,
+                                                    icons::DELETE,
+                                                    "Так, видалити",
+                                                    ButtonKind::Danger,
                                                 )
                                                 .clicked()
-                                            {
-                                                open_version = Some(version.id);
-                                            }
-                                            if ui
-                                                .add(widgets::accent_button(
-                                                    "📤 Експортувати вибране...",
-                                                    &visuals,
-                                                ))
+                                                {
+                                                    delete_version = Some(version.id);
+                                                }
+                                                if widgets::button(
+                                                    ui,
+                                                    "Скасувати",
+                                                    ButtonKind::Secondary,
+                                                )
                                                 .clicked()
-                                            {
-                                                export = Some(version.id);
-                                            }
-                                            if ui.button("🗑 Видалити").clicked() {
-                                                self.bible_confirm_delete = version.id;
-                                            }
+                                                {
+                                                    self.bible_confirm_delete = 0;
+                                                }
+                                            });
                                         });
-                                        if self.bible_confirm_delete == version.id {
-                                            ui.add_space(10.0);
-                                            egui::Frame::new()
-                                                .fill(visuals.error_fg_color.gamma_multiply(0.10))
-                                                .stroke(egui::Stroke::new(
-                                                    1.0_f32,
-                                                    visuals.error_fg_color.gamma_multiply(0.5),
-                                                ))
-                                                .corner_radius(egui::CornerRadius::same(8))
-                                                .inner_margin(egui::Margin::same(10))
-                                                .show(ui, |ui| {
-                                                    ui.label(
-                                                        RichText::new(format!(
-                                                            "Видалити версію «{}» без можливості \
-                                                             відновлення?",
-                                                            version.name
-                                                        ))
-                                                        .color(visuals.error_fg_color),
-                                                    );
-                                                    ui.horizontal(|ui| {
-                                                        if ui.button("Так, видалити").clicked()
-                                                        {
-                                                            delete_version = Some(version.id);
-                                                        }
-                                                        if ui.button("Скасувати").clicked()
-                                                        {
-                                                            self.bible_confirm_delete = 0;
-                                                        }
-                                                    });
-                                                });
-                                        }
-                                        ui.add_space(10.0);
-                                        ui.label(
-                                            RichText::new(
-                                                "Експорт створює файл .rpbible з текстом вибраної \
-                                                 версії.",
-                                            )
-                                            .small()
-                                            .weak(),
-                                        );
-                                    } else {
-                                        ui.add_space(16.0);
-                                        ui.label(
-                                            RichText::new(
-                                                "Виберіть версію Біблії у списку ліворуч.",
-                                            )
-                                            .weak(),
-                                        );
-                                        ui.label(
-                                            RichText::new(
-                                                "Тут з'являться опис, експорт і видалення.",
-                                            )
-                                            .small()
-                                            .weak(),
-                                        );
-                                    }
-                                },
-                            );
+                                }
+                                ui.add_space(ui_theme::SPACE_3);
+                                ui.label(
+                                    RichText::new(
+                                        "Експорт створює файл .rpbible з текстом вибраної \
+                                         версії.",
+                                    )
+                                    .size(ui_theme::CAPTION_SIZE)
+                                    .weak(),
+                                );
+                            });
                         });
                     });
 
-                widgets::dialog_footer(ui, |ui| {
-                    if ui.button("📥 Імпортувати .rpbible...").clicked() {
-                        import = true;
-                    }
-                    if ui.button("🌐 Каталог перекладів...").clicked() {
-                        catalog = true;
-                    }
-                    if ui
-                        .add_enabled(
+                widgets::dialog_footer_split(
+                    ui,
+                    |ui| {
+                        if widgets::icon_button(
+                            ui,
+                            icons::DOWNLOAD,
+                            "Імпортувати .rpbible…",
+                            ButtonKind::Subtle,
+                        )
+                        .clicked()
+                        {
+                            import = true;
+                        }
+                        if widgets::icon_button(
+                            ui,
+                            icons::GLOBE,
+                            "Каталог перекладів…",
+                            ButtonKind::Subtle,
+                        )
+                        .clicked()
+                        {
+                            catalog = true;
+                        }
+                        if widgets::icon_button_enabled(
+                            ui,
+                            icons::UPLOAD,
+                            "Експортувати вибране…",
+                            ButtonKind::Subtle,
                             self.selected_bible_version > 0,
-                            egui::Button::new("📤 Експортувати вибране..."),
                         )
                         .on_disabled_hover_text("Спершу виберіть версію у списку")
                         .clicked()
-                    {
-                        export = Some(self.selected_bible_version);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Закрити").clicked() {
+                        {
+                            export = Some(self.selected_bible_version);
+                        }
+                    },
+                    |ui| {
+                        if widgets::icon_button(
+                            ui,
+                            icons::CHECK,
+                            "Закрити",
+                            ButtonKind::Primary,
+                        )
+                        .clicked()
+                        {
                             open = false;
                         }
-                    });
-                });
+                    },
+                );
             });
 
         if let Some(id) = open_version {
@@ -721,11 +925,6 @@ impl App {
         let visuals = ctx.style().visuals.clone();
         let width = widgets::dialog_width(ctx, 860.0);
         let height = widgets::dialog_height(ctx, 660.0);
-        let success_color = if visuals.dark_mode {
-            egui::Color32::from_rgb(96, 208, 130)
-        } else {
-            egui::Color32::from_rgb(24, 128, 56)
-        };
 
         let translations: Vec<CatalogTranslation> =
             self.bible_catalog.filtered().cloned().collect();
@@ -783,7 +982,7 @@ impl App {
                 } else {
                     format!("{total} перекладів · джерело bolls.life")
                 };
-                if widgets::dialog_header(ui, "🌐", "Каталог перекладів Біблії", &subtitle)
+                if widgets::dialog_header(ui, icons::GLOBE, "Каталог перекладів Біблії", &subtitle)
                 {
                     open = false;
                 }
@@ -794,19 +993,21 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_height(body_height);
 
-                        ui.horizontal_wrapped(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.bible_catalog.search)
-                                    .hint_text("Пошук перекладу або коду")
-                                    .desired_width(240.0),
+                        widgets::command_bar(ui, |ui| {
+                            widgets::search_field(
+                                ui,
+                                &mut self.bible_catalog.search,
+                                "Пошук перекладу або коду",
+                                250.0,
                             );
+                            ui.label(RichText::new("Мова").weak());
                             egui::ComboBox::from_id_salt("bible-catalog-language")
                                 .selected_text(if language_filter.is_empty() {
                                     "Усі мови".to_string()
                                 } else {
                                     language_filter.clone()
                                 })
-                                .width(270.0)
+                                .width(220.0)
                                 .show_ui(ui, |ui| {
                                     if ui
                                         .selectable_label(language_filter.is_empty(), "Усі мови")
@@ -828,74 +1029,56 @@ impl App {
                                 });
                             if loading {
                                 ui.spinner();
-                                ui.label(RichText::new("Оновлення списку...").small().weak());
+                                ui.label(RichText::new("Оновлення списку…").weak());
                             } else {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "Показано {} із {}",
-                                        translations.len(),
-                                        total
-                                    ))
-                                    .small()
-                                    .weak(),
+                                widgets::badge(
+                                    ui,
+                                    &format!("Показано {} із {}", translations.len(), total),
                                 );
                             }
                         });
 
                         if let Some(error) = &list_error {
-                            error_banner(ui, &visuals, &format!("Каталог недоступний: {error}"));
+                            ui.add_space(ui_theme::SPACE_2);
+                            widgets::notice(
+                                ui,
+                                widgets::NoticeKind::Error,
+                                &format!("Каталог недоступний: {error}"),
+                            );
                         }
                         if let Some(error) = &download_error {
-                            error_banner(
+                            ui.add_space(ui_theme::SPACE_2);
+                            widgets::notice(
                                 ui,
-                                &visuals,
+                                widgets::NoticeKind::Error,
                                 &format!("Не вдалося завантажити переклад: {error}"),
                             );
                         }
-
                         if let (Some(name), Some(_)) = (&downloading_name, &downloading_slug) {
-                            ui.add_space(4.0);
-                            egui::Frame::new()
-                                .fill(visuals.selection.bg_fill.gamma_multiply(0.12))
-                                .stroke(egui::Stroke::new(
-                                    1.0_f32,
-                                    visuals.selection.bg_fill.gamma_multiply(0.45),
-                                ))
-                                .corner_radius(egui::CornerRadius::same(8))
-                                .inner_margin(egui::Margin::same(9))
-                                .show(ui, |ui| {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spinner();
-                                        ui.label(RichText::new(format!(
-                                            "Завантаження «{name}»: {stage} ({elapsed} с)"
-                                        )));
-                                    });
-                                });
-                        }
-
-                        ui.add_space(8.0);
-                        egui::Frame::new()
-                            .fill(visuals.warn_fg_color.gamma_multiply(0.08))
-                            .stroke(egui::Stroke::new(
-                                1.0_f32,
-                                visuals.warn_fg_color.gamma_multiply(0.45),
-                            ))
-                            .corner_radius(egui::CornerRadius::same(8))
-                            .inner_margin(egui::Margin::same(9))
-                            .show(ui, |ui| {
+                            ui.add_space(ui_theme::SPACE_2);
+                            ui.horizontal(|ui| {
+                                ui.spinner();
                                 ui.label(
-                                    RichText::new(
-                                        "Тексти завантажуються з bolls.life. Права на кожен \
-                                         переклад належать його видавцю: використовуйте файли для \
-                                         локального служіння, а для публічного розповсюдження \
-                                         потрібен дозвіл правовласника.",
-                                    )
-                                    .small(),
+                                    RichText::new(format!(
+                                        "Завантаження «{name}»: {stage} ({elapsed} с)"
+                                    ))
+                                    .size(ui_theme::CAPTION_SIZE),
                                 );
                             });
+                        }
 
-                        ui.add_space(8.0);
-                        let list_height = (ui.available_height() - 28.0).max(90.0);
+                        ui.add_space(ui_theme::SPACE_2);
+                        widgets::notice(
+                            ui,
+                            widgets::NoticeKind::Warning,
+                            "Тексти завантажуються з bolls.life. Права на кожен переклад \
+                             належать його видавцю: використовуйте файли для локального \
+                             служіння, а для публічного розповсюдження потрібен дозвіл \
+                             правовласника.",
+                        );
+
+                        ui.add_space(ui_theme::SPACE_2);
+                        let list_height = (ui.available_height() - 12.0).max(90.0);
 
                         if total == 0 && loading {
                             ui.vertical_centered(|ui| {
@@ -907,210 +1090,251 @@ impl App {
                         }
 
                         ui.columns(2, |columns| {
-                            egui::Frame::new()
-                                .fill(visuals.faint_bg_color)
-                                .stroke(egui::Stroke::new(1.0_f32, ui_theme::card_stroke(&visuals)))
-                                .corner_radius(egui::CornerRadius::same(9))
-                                .inner_margin(egui::Margin::same(10))
-                                .show(&mut columns[0], |ui| {
-                                    egui::ScrollArea::vertical()
-                                        .id_salt("bible-catalog-list")
-                                        .max_height(list_height)
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| {
-                                            if translations.is_empty() {
-                                                ui.label(
-                                                    RichText::new(if total == 0 {
-                                                        "Каталог порожній. Натисніть «Оновити \
-                                                         список»."
-                                                    } else {
-                                                        "Нічого не знайдено. Змініть пошук або \
-                                                         мову."
-                                                    })
-                                                    .weak(),
-                                                );
-                                                return;
-                                            }
-                                            for translation in &translations {
-                                                let is_selected =
-                                                    self.bible_catalog.selected.as_deref()
-                                                        == Some(translation.slug.as_str());
-                                                let is_installed =
-                                                    installed.iter().any(|abbreviation| {
-                                                        abbreviation
-                                                            .eq_ignore_ascii_case(&translation.slug)
-                                                    });
-                                                let mut label = format!(
-                                                    "{} ({})",
-                                                    translation.name, translation.slug
-                                                );
-                                                if is_installed {
-                                                    label.push_str(" · встановлено");
-                                                }
-                                                if ui.selectable_label(is_selected, label).clicked()
-                                                    && self.bible_catalog.selected.as_deref()
-                                                        != Some(translation.slug.as_str())
-                                                {
-                                                    self.bible_catalog.selected =
-                                                        Some(translation.slug.clone());
-                                                    self.bible_catalog.download_error = None;
-                                                    self.bible_catalog.last_imported = None;
-                                                }
-                                                if language_filter.is_empty() {
-                                                    ui.label(
-                                                        RichText::new(&translation.language)
-                                                            .small()
-                                                            .weak(),
-                                                    );
-                                                }
-                                                ui.add_space(2.0);
-                                            }
-                                        });
-                                });
-
-                            let selected_translation =
-                                self.bible_catalog.selected_translation().cloned();
-                            egui::Frame::new().inner_margin(egui::Margin::same(6)).show(
-                                &mut columns[1],
-                                |ui| {
-                                    egui::ScrollArea::vertical()
-                                        .id_salt("bible-catalog-details")
-                                        .max_height(list_height)
-                                        .auto_shrink([false, false])
-                                        .show(ui, |ui| {
-                                            let Some(translation) = selected_translation else {
-                                                ui.add_space(16.0);
-                                                ui.label(
-                                                    RichText::new(
-                                                        "Виберіть переклад у списку ліворуч.",
-                                                    )
-                                                    .weak(),
-                                                );
-                                                return;
-                                            };
+                            columns[0].set_width(360.0);
+                            widgets::inset(&mut columns[0], |ui| {
+                                ui.set_width(ui.available_width());
+                                egui::ScrollArea::vertical()
+                                    .id_salt("bible-catalog-list")
+                                    .max_height(list_height)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        if translations.is_empty() {
+                                            widgets::empty_state(
+                                                ui,
+                                                icons::SEARCH,
+                                                if total == 0 {
+                                                    "Каталог порожній"
+                                                } else {
+                                                    "Нічого не знайдено"
+                                                },
+                                                if total == 0 {
+                                                    "Натисніть «Оновити список», щоб \
+                                                     завантажити каталог."
+                                                } else {
+                                                    "Змініть пошуковий запит або виберіть іншу мову."
+                                                },
+                                            );
+                                            return;
+                                        }
+                                        for translation in &translations {
+                                            let is_selected =
+                                                self.bible_catalog.selected.as_deref()
+                                                    == Some(translation.slug.as_str());
                                             let is_installed =
                                                 installed.iter().any(|abbreviation| {
                                                     abbreviation
                                                         .eq_ignore_ascii_case(&translation.slug)
                                                 });
-                                            ui.heading(&translation.name);
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "Код: {} · Мова: {}",
-                                                    translation.slug,
-                                                    if translation.language.trim().is_empty() {
-                                                        "не вказана"
-                                                    } else {
-                                                        &translation.language
+                                            let subtitle = if language_filter.is_empty()
+                                                && !translation.language.trim().is_empty()
+                                            {
+                                                format!(
+                                                    "{} · {}",
+                                                    translation.slug, translation.language
+                                                )
+                                            } else {
+                                                translation.slug.clone()
+                                            };
+                                            if widgets::list_row(
+                                                ui,
+                                                ("bible-catalog-row", &translation.slug),
+                                                Some(icons::LIBRARY),
+                                                &translation.name,
+                                                &subtitle,
+                                                is_selected,
+                                                |ui| {
+                                                    if is_installed {
+                                                        widgets::badge(ui, "встановлено");
                                                     }
-                                                ))
-                                                .weak()
-                                                .small(),
+                                                },
+                                            )
+                                            .clicked()
+                                                && self.bible_catalog.selected.as_deref()
+                                                    != Some(translation.slug.as_str())
+                                            {
+                                                self.bible_catalog.selected =
+                                                    Some(translation.slug.clone());
+                                                self.bible_catalog.download_error = None;
+                                                self.bible_catalog.last_imported = None;
+                                            }
+                                        }
+                                    });
+                            });
+
+                            let selected_translation =
+                                self.bible_catalog.selected_translation().cloned();
+                            widgets::card(&mut columns[1], |ui| {
+                                ui.set_width(ui.available_width());
+                                egui::ScrollArea::vertical()
+                                    .id_salt("bible-catalog-details")
+                                    .max_height(list_height)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        let Some(translation) = selected_translation else {
+                                            widgets::empty_state(
+                                                ui,
+                                                icons::LIBRARY,
+                                                "Переклад не вибрано",
+                                                "Виберіть переклад у списку ліворуч, щоб \
+                                                 переглянути деталі та завантажити його.",
                                             );
-                                            ui.add_space(6.0);
-                                            if is_installed {
+                                            return;
+                                        };
+                                        let is_installed =
+                                            installed.iter().any(|abbreviation| {
+                                                abbreviation
+                                                    .eq_ignore_ascii_case(&translation.slug)
+                                            });
+                                        widgets::section_header(
+                                            ui,
+                                            &translation.name,
+                                            if is_installed { "встановлено" } else { "" },
+                                        );
+                                        ui.add_space(2.0);
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "Код: {} · Мова: {}",
+                                                translation.slug,
+                                                if translation.language.trim().is_empty() {
+                                                    "не вказана"
+                                                } else {
+                                                    &translation.language
+                                                }
+                                            ))
+                                            .size(ui_theme::CAPTION_SIZE)
+                                            .weak(),
+                                        );
+                                        let success = ui_theme::success(&visuals);
+                                        if is_installed {
+                                            ui.add_space(ui_theme::SPACE_2);
+                                            ui.horizontal(|ui| {
+                                                ui.label(icons::CHECK.rich(14.0).color(success));
                                                 ui.label(
-                                                    RichText::new("✓ Вже встановлено у програмі")
-                                                        .color(success_color)
-                                                        .small()
+                                                    RichText::new("Вже встановлено у програмі")
+                                                        .color(success)
+                                                        .size(ui_theme::CAPTION_SIZE)
                                                         .strong(),
                                                 );
-                                            }
-                                            if last_imported.as_deref()
-                                                == Some(translation.slug.as_str())
-                                            {
+                                            });
+                                        }
+                                        if last_imported.as_deref()
+                                            == Some(translation.slug.as_str())
+                                        {
+                                            ui.add_space(ui_theme::SPACE_1);
+                                            ui.horizontal(|ui| {
+                                                ui.label(icons::CHECK.rich(14.0).color(success));
                                                 ui.label(
                                                     RichText::new(
-                                                        "✓ Біблію додано до програми та відкрито.",
+                                                        "Біблію додано до програми та відкрито.",
                                                     )
-                                                    .color(success_color)
-                                                    .small(),
+                                                    .color(success)
+                                                    .size(ui_theme::CAPTION_SIZE),
                                                 );
-                                            }
-                                            ui.add_space(8.0);
+                                            });
+                                        }
+                                        ui.add_space(ui_theme::SPACE_3);
+                                        ui.separator();
+                                        ui.add_space(ui_theme::SPACE_3);
 
-                                            let is_downloading = downloading_slug.as_deref()
-                                                == Some(translation.slug.as_str());
-                                            if is_downloading {
-                                                ui.horizontal(|ui| {
-                                                    ui.spinner();
-                                                    ui.label(format!(
-                                                        "Завантаження... ({elapsed} с)"
-                                                    ));
-                                                });
-                                            } else {
-                                                let label = if is_installed {
-                                                    "📥 Завантажити ще раз"
+                                        let is_downloading = downloading_slug.as_deref()
+                                            == Some(translation.slug.as_str());
+                                        if is_downloading {
+                                            ui.horizontal(|ui| {
+                                                ui.spinner();
+                                                ui.label(format!("Завантаження… ({elapsed} с)"));
+                                            });
+                                        } else {
+                                            if widgets::icon_button_enabled(
+                                                ui,
+                                                icons::DOWNLOAD,
+                                                if is_installed {
+                                                    "Завантажити ще раз"
                                                 } else {
-                                                    "📥 Завантажити"
-                                                };
-                                                let response = ui.add_enabled(
-                                                    !busy,
-                                                    widgets::accent_button(label, &visuals),
-                                                );
-                                                if response.clicked() {
-                                                    download = Some(translation.clone());
-                                                }
-                                                if busy {
-                                                    ui.add_space(4.0);
-                                                    ui.label(
-                                                        RichText::new(
-                                                            "Зачекайте, триває інше завантаження.",
-                                                        )
-                                                        .small()
-                                                        .weak(),
-                                                    );
-                                                }
+                                                    "Завантажити"
+                                                },
+                                                ButtonKind::Primary,
+                                                !busy,
+                                            )
+                                            .on_disabled_hover_text(
+                                                "Зачекайте завершення поточного завантаження",
+                                            )
+                                            .clicked()
+                                            {
+                                                download = Some(translation.clone());
                                             }
+                                            if busy {
+                                                ui.add_space(ui_theme::SPACE_1);
+                                                ui.label(
+                                                    RichText::new(
+                                                        "Зачекайте, триває інше завантаження.",
+                                                    )
+                                                    .size(ui_theme::CAPTION_SIZE)
+                                                    .weak(),
+                                                );
+                                            }
+                                        }
 
-                                            ui.add_space(10.0);
-                                            ui.separator();
-                                            ui.add_space(6.0);
-                                            ui.label(
-                                                RichText::new(
-                                                    "Переклад завантажується повністю одним файлом \
-                                                     (близько 8–10 МБ), очищається від HTML і \
-                                                     одразу додається до списку версій Біблії.",
-                                                )
-                                                .small()
-                                                .weak(),
-                                            );
-                                            ui.add_space(6.0);
-                                            ui.label(
-                                                RichText::new(
-                                                    "Після завершення переклад стане активним. \
-                                                     Права на текст належать видавцю перекладу; \
-                                                     перевірте умови використання перед \
-                                                     розповсюдженням файлу.",
-                                                )
-                                                .small()
-                                                .weak(),
-                                            );
-                                        });
-                                },
-                            );
+                                        ui.add_space(ui_theme::SPACE_3);
+                                        ui.label(
+                                            RichText::new(
+                                                "Переклад завантажується повністю одним файлом \
+                                                 (близько 8–10 МБ), очищається від HTML і одразу \
+                                                 додається до списку версій Біблії.",
+                                            )
+                                            .size(ui_theme::CAPTION_SIZE)
+                                            .weak(),
+                                        );
+                                        ui.add_space(ui_theme::SPACE_2);
+                                        ui.label(
+                                            RichText::new(
+                                                "Після завершення переклад стане активним. Права \
+                                                 на текст належать видавцю перекладу; перевірте \
+                                                 умови використання перед розповсюдженням файлу.",
+                                            )
+                                            .size(ui_theme::CAPTION_SIZE)
+                                            .weak(),
+                                        );
+                                    });
+                            });
                         });
                     });
 
-                widgets::dialog_footer(ui, |ui| {
-                    if ui
-                        .add_enabled(!busy, egui::Button::new("🔄 Оновити список"))
+                widgets::dialog_footer_split(
+                    ui,
+                    |ui| {
+                        if widgets::icon_button_enabled(
+                            ui,
+                            icons::REFRESH,
+                            "Оновити список",
+                            ButtonKind::Subtle,
+                            !busy,
+                        )
                         .on_disabled_hover_text("Зачекайте завершення поточного завантаження")
                         .clicked()
-                    {
-                        refresh = true;
-                    }
-                    ui.label(
-                        RichText::new(format!("Джерело: bolls.life · перекладів: {}", total))
-                            .small()
+                        {
+                            refresh = true;
+                        }
+                        ui.label(
+                            RichText::new(format!(
+                                "Джерело: bolls.life · перекладів: {total}"
+                            ))
+                            .size(ui_theme::CAPTION_SIZE)
                             .weak(),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Закрити").clicked() {
+                        );
+                    },
+                    |ui| {
+                        if widgets::icon_button(
+                            ui,
+                            icons::CHECK,
+                            "Закрити",
+                            ButtonKind::Primary,
+                        )
+                        .clicked()
+                        {
                             open = false;
                         }
-                    });
-                });
+                    },
+                );
             });
 
         if let Some(translation) = download {
@@ -1169,21 +1393,6 @@ impl App {
             Err(err) => self.set_error("Не вдалося експортувати Біблію", err),
         }
     }
-}
-
-fn error_banner(ui: &mut egui::Ui, visuals: &egui::Visuals, message: &str) {
-    ui.add_space(4.0);
-    egui::Frame::new()
-        .fill(visuals.error_fg_color.gamma_multiply(0.10))
-        .stroke(egui::Stroke::new(
-            1.0_f32,
-            visuals.error_fg_color.gamma_multiply(0.5),
-        ))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(9))
-        .show(ui, |ui| {
-            ui.label(RichText::new(message).color(visuals.error_fg_color).small());
-        });
 }
 
 fn toggle_selection(selection: &mut Vec<String>, id: String) {

@@ -1,29 +1,52 @@
 //! Announcements.
 
 use crate::app::App;
+use crate::icons;
 use crate::project::{Projected, TextSlide, TextStyle};
-use crate::widgets;
+use crate::ui_theme;
+use crate::widgets::{self, ButtonKind};
 use eframe::egui::{self, RichText};
 use rp_core::{AnnounceSlide, Announcement, ScheduleItem};
 
 impl App {
     pub fn announcements_tab(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.heading("Оголошення");
-            if ui.button("➕ Нове").clicked() {
-                self.announcement_editor = Some(Announcement::new(0));
-            }
-            if ui.button("💾 Зберегти").clicked() {
-                self.save_announcement_editor();
-            }
-            if ui.button("🗑 Видалити").clicked() {
-                self.delete_announcement();
-            }
-            ui.separator();
-            if ui.button("▶ Проєктувати").clicked() {
+        let count = self.announcements.len();
+        let has_selection = self.announcement_editor.is_some();
+        let count_text = if count == 1 {
+            "1 оголошення".to_string()
+        } else {
+            format!("{count} оголошень")
+        };
+        let subtitle = if has_selection {
+            format!("{count_text} · вибране готове до проєкції")
+        } else {
+            format!("{count_text} · виберіть оголошення зі списку або створіть нове")
+        };
+
+        widgets::page_header(ui, "Оголошення", &subtitle, |ui| {
+            if widgets::icon_button_enabled(
+                ui,
+                icons::PLAY,
+                "Проєктувати",
+                ButtonKind::Primary,
+                has_selection,
+            )
+            .on_disabled_hover_text("Виберіть оголошення, щоб проєктувати його")
+            .on_hover_text("Проєктувати оголошення з першого слайда")
+            .clicked()
+            {
                 self.project_announcement_at(0);
             }
-            if ui.button("Додати до розкладу").clicked() {
+            if widgets::icon_button_enabled(
+                ui,
+                icons::CALENDAR,
+                "До розкладу",
+                ButtonKind::Secondary,
+                has_selection,
+            )
+            .on_disabled_hover_text("Виберіть оголошення, щоб додати його до розкладу")
+            .clicked()
+            {
                 if let Some(announcement) = self.announcement_editor.clone() {
                     self.schedule
                         .push(ScheduleItem::from_announcement(announcement));
@@ -31,44 +54,63 @@ impl App {
                     self.set_status("Оголошення додано до розкладу");
                 }
             }
+            if widgets::icon_button(ui, icons::ADD, "Нове", ButtonKind::Secondary)
+                .on_hover_text("Створити нове оголошення")
+                .clicked()
+            {
+                self.announcement_editor = Some(Announcement::new(0));
+            }
         });
-        ui.separator();
 
-        let style = ui.style().clone();
+        ui.add_space(ui_theme::SPACE_3);
+
+        let mut save = false;
+        let mut delete = false;
+        let mut project_slide: Option<(Announcement, usize)> = None;
+
         ui.columns(2, |columns| {
-            columns[0].set_width(280.0);
-            egui::Frame::group(&style).show(&mut columns[0], |ui| {
-                ui.heading("Усі оголошення");
+            columns[0].set_width(300.0);
+            widgets::card(&mut columns[0], |ui| {
+                ui.set_min_height(ui.available_height());
+                widgets::section_header(ui, "Усі оголошення", &count.to_string());
+                ui.add_space(ui_theme::SPACE_2);
                 egui::ScrollArea::vertical()
                     .id_salt("announcements-list")
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         if self.announcements.is_empty() {
-                            ui.label(RichText::new("Оголошень ще немає.").weak());
+                            widgets::empty_state(
+                                ui,
+                                icons::MEGAPHONE,
+                                "Оголошень ще немає",
+                                "Натисніть «Нове», щоб створити перше оголошення.",
+                            );
                         }
                         for announcement in &self.announcements {
                             let selected = self
                                 .announcement_editor
                                 .as_ref()
                                 .is_some_and(|a| a.id == announcement.id);
-                            if ui
-                                .selectable_label(
-                                    selected,
-                                    format!(
-                                        "{}{}",
-                                        if announcement.title.trim().is_empty() {
-                                            "(без назви)"
-                                        } else {
-                                            announcement.title.trim()
-                                        },
-                                        if announcement.use_private_settings {
-                                            "  •"
-                                        } else {
-                                            ""
-                                        }
-                                    ),
-                                )
-                                .clicked()
+                            let title = if announcement.title.trim().is_empty() {
+                                "(без назви)"
+                            } else {
+                                announcement.title.trim()
+                            };
+                            let subtitle = if announcement.use_private_settings {
+                                "Власні налаштування"
+                            } else {
+                                "Налаштування теми"
+                            };
+                            if widgets::list_row(
+                                ui,
+                                ("announcement-row", announcement.id),
+                                Some(icons::MEGAPHONE),
+                                title,
+                                subtitle,
+                                selected,
+                                |_| {},
+                            )
+                            .clicked()
                             {
                                 self.announcement_editor = Some(announcement.clone());
                             }
@@ -76,99 +118,186 @@ impl App {
                     });
             });
 
-            egui::Frame::group(&style).show(&mut columns[1], |ui| {
+            widgets::card(&mut columns[1], |ui| {
+                ui.set_min_height(ui.available_height());
                 let Some(editor) = self.announcement_editor.as_mut() else {
-                    ui.label("Виберіть оголошення або створіть нове.");
+                    widgets::empty_state(
+                        ui,
+                        icons::MEGAPHONE,
+                        "Оголошення не вибрано",
+                        "Виберіть оголошення зі списку ліворуч або створіть нове.",
+                    );
                     return;
                 };
-                ui.horizontal(|ui| {
-                    ui.label("Назва:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut editor.title)
-                            .desired_width(320.0)
-                            .hint_text("Показується у списку оголошень"),
-                    );
-                });
-                ui.add_space(4.0);
-                ui.label(
-                    "Текст (новий слайд починайте з «Оголошення», «Слайд», «Announce», «Slide»...):",
-                );
-                let text_edit = egui::TextEdit::multiline(&mut editor.text)
-                    .desired_rows(16)
-                    .desired_width(f32::INFINITY)
-                    .code_editor();
-                ui.add(text_edit);
-
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut editor.use_auto_next, "Автоматично наступний слайд");
-                    ui.checkbox(&mut editor.loop_slides, "Повторювати слайди");
-                    ui.add(
-                        egui::DragValue::new(&mut editor.slide_timer)
-                            .range(1..=600)
-                            .suffix(" s"),
-                    );
-                });
-
-                ui.separator();
-                ui.checkbox(
-                    &mut editor.use_private_settings,
-                    "Використовувати особисті налаштування для цього оголошення",
-                );
-                if editor.use_private_settings {
-                    widgets::font_edit(ui, "Шрифт", &mut editor.font);
-                    widgets::color_edit(ui, "Колір тексту", &mut editor.color);
-                    widgets::alignment_edit(ui, "Горизонтально", &mut editor.alignment_h, false);
-                    widgets::alignment_edit(ui, "Вертикально", &mut editor.alignment_v, true);
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut editor.use_background, "Фонове зображення");
-                        if ui.button("Вибрати...").clicked() {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .add_filter(
-                                    "Зображення",
-                                    &["jpg", "jpeg", "png", "bmp", "gif", "webp", "tif", "tiff"],
-                                )
-                                .pick_file()
-                            {
-                                editor.background_path = path.to_string_lossy().to_string();
-                            }
+                let slide_count = editor.announce_list().len();
+                widgets::section_header_with(
+                    ui,
+                    "Редактор оголошення",
+                    &format!("{slide_count} слайдів"),
+                    |ui| {
+                        if widgets::icon_action(
+                            ui,
+                            icons::DELETE,
+                            "Видалити оголошення",
+                            false,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            delete = true;
                         }
-                        ui.label(if editor.background_path.is_empty() {
-                            "немає".into()
-                        } else {
-                            editor.background_path.clone()
-                        });
-                    });
-                }
-
-                ui.separator();
-                ui.label(RichText::new("Слайди").strong());
-                let mut project_at: Option<usize> = None;
+                        if widgets::icon_button(ui, icons::SAVE, "Зберегти", ButtonKind::Secondary)
+                            .clicked()
+                        {
+                            save = true;
+                        }
+                    },
+                );
+                ui.add_space(ui_theme::SPACE_2);
                 egui::ScrollArea::vertical()
-                    .id_salt("announcement-slides")
-                    .max_height(220.0)
+                    .id_salt("announcement-editor-scroll")
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        ui.label(
+                            RichText::new("Назва")
+                                .size(ui_theme::CAPTION_SIZE)
+                                .color(ui.style().visuals.weak_text_color()),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut editor.title)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("Показується у списку оголошень"),
+                        );
+                        ui.add_space(ui_theme::SPACE_2);
+                        ui.label(
+                            RichText::new("Текст")
+                                .size(ui_theme::CAPTION_SIZE)
+                                .color(ui.style().visuals.weak_text_color()),
+                        );
+                        ui.label(
+                    RichText::new(
+                        "Новий слайд починайте з «Оголошення», «Слайд», «Announce», «Slide»…",
+                    )
+                    .size(ui_theme::CAPTION_SIZE)
+                    .weak(),
+                );
+                        ui.add_space(2.0);
+                        ui.add(
+                            egui::TextEdit::multiline(&mut editor.text)
+                                .desired_rows(6)
+                                .desired_width(f32::INFINITY)
+                                .code_editor(),
+                        );
+
+                        ui.add_space(ui_theme::SPACE_2);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.checkbox(&mut editor.use_auto_next, "Автоматично наступний слайд");
+                            ui.checkbox(&mut editor.loop_slides, "Повторювати слайди");
+                            ui.add(
+                                egui::DragValue::new(&mut editor.slide_timer)
+                                    .range(1..=600)
+                                    .suffix(" с"),
+                            );
+                        });
+
+                        ui.add_space(ui_theme::SPACE_2);
+                        ui.separator();
+                        ui.add_space(ui_theme::SPACE_1);
+                        ui.checkbox(
+                            &mut editor.use_private_settings,
+                            "Використовувати особисті налаштування для цього оголошення",
+                        );
+                        if editor.use_private_settings {
+                            ui.add_space(ui_theme::SPACE_1);
+                            widgets::font_edit(ui, "Шрифт", &mut editor.font);
+                            widgets::color_edit(ui, "Колір тексту", &mut editor.color);
+                            widgets::alignment_edit(
+                                ui,
+                                "Горизонтально",
+                                &mut editor.alignment_h,
+                                false,
+                            );
+                            widgets::alignment_edit(
+                                ui,
+                                "Вертикально",
+                                &mut editor.alignment_v,
+                                true,
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                ui.checkbox(&mut editor.use_background, "Фонове зображення");
+                                if widgets::button(ui, "Вибрати…", ButtonKind::Secondary).clicked()
+                                {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .add_filter(
+                                            "Зображення",
+                                            &[
+                                                "jpg", "jpeg", "png", "bmp", "gif", "webp", "tif",
+                                                "tiff",
+                                            ],
+                                        )
+                                        .pick_file()
+                                    {
+                                        editor.background_path = path.to_string_lossy().to_string();
+                                    }
+                                }
+                                ui.label(
+                                    RichText::new(if editor.background_path.is_empty() {
+                                        "файл не вибрано".to_string()
+                                    } else {
+                                        editor.background_path.clone()
+                                    })
+                                    .size(ui_theme::CAPTION_SIZE)
+                                    .weak(),
+                                );
+                            });
+                        }
+
+                        ui.add_space(ui_theme::SPACE_2);
+                        ui.separator();
+                        ui.add_space(ui_theme::SPACE_2);
+                        widgets::section_header(ui, "Слайди", &slide_count.to_string());
+                        ui.add_space(ui_theme::SPACE_1);
                         let list = editor.announce_list();
                         if list.is_empty() {
-                            ui.label(RichText::new("Текст оголошення порожній.").weak());
+                            ui.label(
+                                RichText::new("Текст оголошення порожній.")
+                                    .size(ui_theme::CAPTION_SIZE)
+                                    .weak(),
+                            );
                         }
                         for (index, slide) in list.iter().enumerate() {
                             ui.horizontal(|ui| {
-                                if ui.small_button(format!("▶ {}", index + 1)).clicked() {
-                                    project_at = Some(index);
+                                if widgets::icon_action(
+                                    ui,
+                                    icons::PLAY,
+                                    "Проєктувати слайд",
+                                    false,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    project_slide = Some((editor.clone(), index));
                                 }
+                                widgets::badge(ui, &(index + 1).to_string());
                                 ui.label(
                                     RichText::new(widgets::one_line(slide))
-                                        .font(egui::FontId::proportional(14.0)),
+                                        .font(egui::FontId::proportional(ui_theme::BODY_SIZE)),
                                 );
                             });
                         }
                     });
-                if let Some(index) = project_at {
-                    let announcement = editor.clone();
-                    self.project_announcement(&announcement, index);
-                }
             });
         });
+
+        if save {
+            self.save_announcement_editor();
+        }
+        if delete {
+            self.delete_announcement();
+        }
+        if let Some((announcement, index)) = project_slide {
+            self.project_announcement(&announcement, index);
+        }
     }
 
     pub fn save_announcement_editor(&mut self) {

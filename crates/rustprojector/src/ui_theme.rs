@@ -15,6 +15,34 @@ pub const ACCENT: Color32 = Color32::from_rgb(0, 95, 184);
 /// Accent used for links in dark mode.
 pub const ACCENT_DARK: Color32 = Color32::from_rgb(76, 194, 255);
 
+/// Shared radius for small controls such as chips and inline fields.
+pub const RADIUS_SM: u8 = 4;
+/// Shared radius for buttons, inputs and combo boxes.
+pub const RADIUS_MD: u8 = 6;
+/// Shared radius for cards and grouped panels.
+pub const RADIUS_LG: u8 = 8;
+/// Shared radius for modal dialogs.
+pub const RADIUS_XL: u8 = 12;
+
+/// Standard height of a button or a single-line control.
+pub const CONTROL_HEIGHT: f32 = 32.0;
+/// Compact control height used inside dense rows.
+pub const CONTROL_HEIGHT_SM: f32 = 30.0;
+
+/// Spacing steps shared by all pages.
+pub const SPACE_1: f32 = 4.0;
+pub const SPACE_2: f32 = 8.0;
+pub const SPACE_3: f32 = 12.0;
+pub const SPACE_4: f32 = 16.0;
+pub const SPACE_5: f32 = 24.0;
+pub const SPACE_6: f32 = 32.0;
+
+/// Typography scale shared by page headers, cards and captions.
+pub const PAGE_TITLE_SIZE: f32 = 22.0;
+pub const SECTION_TITLE_SIZE: f32 = 16.0;
+pub const BODY_SIZE: f32 = 14.0;
+pub const CAPTION_SIZE: f32 = 12.0;
+
 /// Install the RustProjector style for both Windows themes.
 pub fn install(ctx: &egui::Context) {
     let preference = match std::env::var("RUSTPROJECTOR_THEME") {
@@ -90,6 +118,29 @@ pub fn card_stroke(visuals: &Visuals) -> Color32 {
     }
 }
 
+/// Semantic colour for success indicators and positive states.
+pub fn success(visuals: &Visuals) -> Color32 {
+    if visuals.dark_mode {
+        Color32::from_rgb(96, 208, 130)
+    } else {
+        Color32::from_rgb(16, 124, 65)
+    }
+}
+
+/// Semantic colour for destructive actions and errors.
+pub fn danger(visuals: &Visuals) -> Color32 {
+    visuals.error_fg_color
+}
+
+/// Accent colour for hovered primary surfaces.
+pub fn accent_hover(visuals: &Visuals) -> Color32 {
+    if visuals.dark_mode {
+        Color32::from_rgb(120, 210, 255)
+    } else {
+        Color32::from_rgb(0, 80, 160)
+    }
+}
+
 fn apply(style: &mut Style, dark: bool) {
     let visuals = &mut style.visuals;
 
@@ -144,8 +195,8 @@ fn apply(style: &mut Style, dark: bool) {
     visuals.panel_fill = panel;
     visuals.window_fill = card;
     visuals.window_stroke = Stroke::new(1.0_f32, border);
-    visuals.window_corner_radius = CornerRadius::same(10);
-    visuals.menu_corner_radius = CornerRadius::same(8);
+    visuals.window_corner_radius = CornerRadius::same(RADIUS_XL);
+    visuals.menu_corner_radius = CornerRadius::same(RADIUS_LG);
     visuals.window_highlight_topmost = false;
     visuals.window_shadow = Shadow {
         offset: [0, 6],
@@ -194,21 +245,27 @@ fn apply(style: &mut Style, dark: bool) {
     visuals.selection.stroke =
         Stroke::new(1.0_f32, if dark { Color32::BLACK } else { Color32::WHITE });
 
-    visuals.widgets.noninteractive = widget(card, card, border, text, 6);
-    visuals.widgets.inactive = widget(control, control, border, text, 6);
-    visuals.widgets.hovered = widget(control_hover, control_hover, border_hover, text, 6);
-    visuals.widgets.active = widget(control_active, control_active, border_active, text, 6);
-    visuals.widgets.open = widget(control_hover, control_hover, border_hover, text, 6);
+    visuals.widgets.noninteractive = widget(card, card, border, text, RADIUS_LG);
+    visuals.widgets.inactive = widget(control, control, border, text, RADIUS_MD);
+    visuals.widgets.hovered = widget(control_hover, control_hover, border_hover, text, RADIUS_MD);
+    visuals.widgets.active = widget(
+        control_active,
+        control_active,
+        border_active,
+        text,
+        RADIUS_MD,
+    );
+    visuals.widgets.open = widget(control_hover, control_hover, border_hover, text, RADIUS_MD);
     visuals.widgets.noninteractive.expansion = 0.0;
     visuals.widgets.inactive.expansion = 0.0;
     visuals.widgets.hovered.expansion = 0.0;
     visuals.widgets.active.expansion = 0.0;
 
-    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+    style.spacing.item_spacing = egui::vec2(SPACE_2, 6.0);
     style.spacing.button_padding = egui::vec2(12.0, 6.0);
     style.spacing.window_margin = Margin::same(14);
     style.spacing.menu_margin = Margin::symmetric(6, 6);
-    style.spacing.interact_size = egui::vec2(40.0, 30.0);
+    style.spacing.interact_size = egui::vec2(40.0, CONTROL_HEIGHT);
     style.spacing.indent = 18.0;
     style.spacing.slider_width = 160.0;
     style.spacing.combo_width = 140.0;
@@ -243,7 +300,7 @@ fn apply(style: &mut Style, dark: bool) {
         ),
         (
             TextStyle::Small,
-            FontId::new(11.5, FontFamily::Proportional),
+            FontId::new(CAPTION_SIZE, FontFamily::Proportional),
         ),
     ]
     .into();
