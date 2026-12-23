@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/rp-core", "crates/rp-remote", "crates/rp-remote-proto", "crates/rustprojector"]
 
 [workspace.package]
-version = "0.10.1"
+version = "0.10.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 authors = ["RustProjector contributors"]
