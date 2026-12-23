@@ -229,8 +229,10 @@ impl Theme {
     /// Upgrade the untouched built-in default theme to the new monochrome
     /// defaults. Custom themes and edited copies keep their settings.
     pub fn migrate_legacy_default(&mut self) -> bool {
-        if self.name != "Default" || self.comments != "Стандартна тема RustProjector"
-        {
+        let legacy_name = self.name.eq_ignore_ascii_case("default")
+            || self.name == "Стандартна тема"
+            || self.name == "Стандартна тема RustProjector";
+        if !legacy_name {
             return false;
         }
         let legacy = legacy_default_theme();
@@ -946,6 +948,28 @@ mod tests {
         assert!(!migrated.bible.use_shadow);
         assert_eq!(migrated.announce.text_font.point_size, 84);
         assert!(!migrated.announce.use_shadow);
+    }
+
+    #[test]
+    fn migrates_softprojector_default_theme() {
+        let db = Database::open_in_memory().unwrap();
+        let mut theme = legacy_default_theme();
+        theme.comments = "Default SoftProjector Theme".into();
+        theme.save_new(&db).unwrap();
+        let id = theme.theme_id;
+
+        let mut loaded = Theme::load(&db, id).unwrap();
+        assert!(loaded.migrate_legacy_default());
+        loaded.save_update(&db).unwrap();
+
+        let migrated = Theme::load(&db, id).unwrap();
+        assert_eq!(migrated.name, "Стандартна");
+        assert_eq!(
+            migrated.comments,
+            "Монохромна тема з великим текстом на весь слайд"
+        );
+        assert!(!migrated.song.use_shadow);
+        assert_eq!(migrated.song.text_font.point_size, 96);
     }
 
     #[test]
