@@ -238,12 +238,12 @@ impl Theme {
         let legacy = legacy_default_theme();
         if self.passive != legacy.passive
             || self.passive2 != legacy.passive2
-            || self.bible != legacy.bible
-            || self.bible2 != legacy.bible2
-            || self.song != legacy.song
-            || self.song2 != legacy.song2
-            || self.announce != legacy.announce
-            || self.announce2 != legacy.announce2
+            || !same_bible_except_effects(&self.bible, &legacy.bible)
+            || !same_bible_except_effects(&self.bible2, &legacy.bible2)
+            || !same_song_except_effects(&self.song, &legacy.song)
+            || !same_song_except_effects(&self.song2, &legacy.song2)
+            || !same_announce_except_effects(&self.announce, &legacy.announce)
+            || !same_announce_except_effects(&self.announce2, &legacy.announce2)
         {
             return false;
         }
@@ -898,6 +898,45 @@ fn legacy_default_theme() -> Theme {
     }
 }
 
+/// Ignore whether shadows/fading were enabled when recognizing the old
+/// built-in theme. Some databases migrated from SoftProjector store mixed
+/// shadow flags while keeping all other legacy default settings.
+fn same_bible_except_effects(a: &BibleSettings, b: &BibleSettings) -> bool {
+    let mut a = a.clone();
+    let mut b = b.clone();
+    a.use_shadow = false;
+    a.use_fading = false;
+    a.use_blur_shadow = false;
+    b.use_shadow = false;
+    b.use_fading = false;
+    b.use_blur_shadow = false;
+    a == b
+}
+
+fn same_song_except_effects(a: &SongSettings, b: &SongSettings) -> bool {
+    let mut a = a.clone();
+    let mut b = b.clone();
+    a.use_shadow = false;
+    a.use_fading = false;
+    a.use_blur_shadow = false;
+    b.use_shadow = false;
+    b.use_fading = false;
+    b.use_blur_shadow = false;
+    a == b
+}
+
+fn same_announce_except_effects(a: &AnnounceSettings, b: &AnnounceSettings) -> bool {
+    let mut a = a.clone();
+    let mut b = b.clone();
+    a.use_shadow = false;
+    a.use_fading = false;
+    a.use_blur_shadow = false;
+    b.use_shadow = false;
+    b.use_fading = false;
+    b.use_blur_shadow = false;
+    a == b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -970,6 +1009,34 @@ mod tests {
         );
         assert!(!migrated.song.use_shadow);
         assert_eq!(migrated.song.text_font.point_size, 96);
+    }
+
+    #[test]
+    fn migrates_legacy_default_with_mixed_shadow_flags() {
+        let db = Database::open_in_memory().unwrap();
+        let mut theme = legacy_default_theme();
+        theme.comments = "Default SoftProjector Theme".into();
+        // Some real databases store display 1 without shadows while display 2
+        // and announcements still have the legacy shadow flag enabled.
+        theme.bible.use_shadow = false;
+        theme.song.use_shadow = false;
+        theme.save_new(&db).unwrap();
+        let id = theme.theme_id;
+
+        let mut loaded = Theme::load(&db, id).unwrap();
+        assert!(loaded.migrate_legacy_default());
+        loaded.save_update(&db).unwrap();
+
+        let migrated = Theme::load(&db, id).unwrap();
+        assert_eq!(migrated.name, "Стандартна");
+        assert!(!migrated.song.use_shadow);
+        assert!(!migrated.song2.use_shadow);
+        assert!(!migrated.bible.use_shadow);
+        assert!(!migrated.bible2.use_shadow);
+        assert!(!migrated.announce.use_shadow);
+        assert!(!migrated.announce2.use_shadow);
+        assert_eq!(migrated.song.text_font.point_size, 96);
+        assert_eq!(migrated.bible.text_font.point_size, 84);
     }
 
     #[test]
