@@ -5,7 +5,7 @@ use crate::font::FontSpec;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PassiveSettings {
     pub use_background: bool,
@@ -26,7 +26,7 @@ impl Default for PassiveSettings {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BibleSettings {
     pub use_shadow: bool,
@@ -53,17 +53,17 @@ pub struct BibleSettings {
 impl Default for BibleSettings {
     fn default() -> Self {
         Self {
-            use_shadow: true,
+            use_shadow: false,
             use_fading: true,
             use_blur_shadow: false,
             use_background: false,
             background_name: String::new(),
             background: None,
-            text_font: FontSpec::new("Arial", 48),
+            text_font: FontSpec::new("Segoe UI", 84),
             text_color: RgbColor::WHITE,
             text_alignment_v: 0,
-            text_alignment_h: 0,
-            caption_font: FontSpec::new("Arial", 36),
+            text_alignment_h: 1,
+            caption_font: FontSpec::new("Segoe UI", 32),
             caption_color: RgbColor::WHITE,
             caption_alignment: 2,
             caption_position: 1,
@@ -75,7 +75,7 @@ impl Default for BibleSettings {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SongSettings {
     pub use_shadow: bool,
@@ -108,25 +108,25 @@ pub struct SongSettings {
 impl Default for SongSettings {
     fn default() -> Self {
         Self {
-            use_shadow: true,
+            use_shadow: false,
             use_fading: true,
             use_blur_shadow: false,
             show_stanza_title: false,
             show_song_key: false,
             show_song_number: false,
             info_color: RgbColor::WHITE,
-            info_font: FontSpec::new("Arial", 36),
+            info_font: FontSpec::new("Segoe UI", 32),
             info_align: 0,
             show_song_ending: true,
             ending_color: RgbColor::WHITE,
-            ending_font: FontSpec::new("Arial", 48),
+            ending_font: FontSpec::new("Segoe UI", 48),
             ending_type: 0,
             ending_position: 1,
             use_background: false,
             background_name: String::new(),
             background: None,
             text_color: RgbColor::WHITE,
-            text_font: FontSpec::new("Arial", 48),
+            text_font: FontSpec::new("Segoe UI", 96),
             text_alignment_v: 1,
             text_alignment_h: 1,
             screen_use: 100,
@@ -136,7 +136,7 @@ impl Default for SongSettings {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AnnounceSettings {
     pub use_shadow: bool,
@@ -156,15 +156,15 @@ pub struct AnnounceSettings {
 impl Default for AnnounceSettings {
     fn default() -> Self {
         Self {
-            use_shadow: true,
+            use_shadow: false,
             use_fading: true,
             use_blur_shadow: false,
             use_background: false,
             background_name: String::new(),
             background: None,
-            text_font: FontSpec::new("Arial", 48),
+            text_font: FontSpec::new("Segoe UI", 84),
             text_color: RgbColor::WHITE,
-            text_alignment_v: 0,
+            text_alignment_v: 1,
             text_alignment_h: 1,
             use_disp2_settings: false,
         }
@@ -182,8 +182,8 @@ impl Default for ThemeInfo {
     fn default() -> Self {
         Self {
             theme_id: 0,
-            name: "Default".into(),
-            comments: "Стандартна тема RustProjector".into(),
+            name: "Стандартна".into(),
+            comments: "Монохромна тема з великим текстом на весь слайд".into(),
         }
     }
 }
@@ -226,6 +226,31 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// Upgrade the untouched built-in default theme to the new monochrome
+    /// defaults. Custom themes and edited copies keep their settings.
+    pub fn migrate_legacy_default(&mut self) -> bool {
+        if self.name != "Default" || self.comments != "Стандартна тема RustProjector"
+        {
+            return false;
+        }
+        let legacy = legacy_default_theme();
+        if self.passive != legacy.passive
+            || self.passive2 != legacy.passive2
+            || self.bible != legacy.bible
+            || self.bible2 != legacy.bible2
+            || self.song != legacy.song
+            || self.song2 != legacy.song2
+            || self.announce != legacy.announce
+            || self.announce2 != legacy.announce2
+        {
+            return false;
+        }
+        let theme_id = self.theme_id;
+        *self = Theme::default();
+        self.theme_id = theme_id;
+        true
+    }
+
     pub fn info(&self) -> ThemeInfo {
         ThemeInfo {
             theme_id: self.theme_id,
@@ -790,6 +815,87 @@ fn update_announce(
     Ok(())
 }
 
+fn legacy_default_theme() -> Theme {
+    let passive = PassiveSettings {
+        use_background: false,
+        background_name: String::new(),
+        background: None,
+        use_disp2_settings: false,
+    };
+    let bible = BibleSettings {
+        use_shadow: true,
+        use_fading: true,
+        use_blur_shadow: false,
+        use_background: false,
+        background_name: String::new(),
+        background: None,
+        text_font: FontSpec::new("Arial", 48),
+        text_color: RgbColor::WHITE,
+        text_alignment_v: 0,
+        text_alignment_h: 0,
+        caption_font: FontSpec::new("Arial", 36),
+        caption_color: RgbColor::WHITE,
+        caption_alignment: 2,
+        caption_position: 1,
+        use_abbriviations: false,
+        screen_use: 100,
+        screen_position: 1,
+        use_disp2_settings: false,
+    };
+    let song = SongSettings {
+        use_shadow: true,
+        use_fading: true,
+        use_blur_shadow: false,
+        show_stanza_title: false,
+        show_song_key: false,
+        show_song_number: false,
+        info_color: RgbColor::WHITE,
+        info_font: FontSpec::new("Arial", 36),
+        info_align: 0,
+        show_song_ending: true,
+        ending_color: RgbColor::WHITE,
+        ending_font: FontSpec::new("Arial", 48),
+        ending_type: 0,
+        ending_position: 1,
+        use_background: false,
+        background_name: String::new(),
+        background: None,
+        text_color: RgbColor::WHITE,
+        text_font: FontSpec::new("Arial", 48),
+        text_alignment_v: 1,
+        text_alignment_h: 1,
+        screen_use: 100,
+        screen_position: 1,
+        use_disp2_settings: false,
+    };
+    let announce = AnnounceSettings {
+        use_shadow: true,
+        use_fading: true,
+        use_blur_shadow: false,
+        use_background: false,
+        background_name: String::new(),
+        background: None,
+        text_font: FontSpec::new("Arial", 48),
+        text_color: RgbColor::WHITE,
+        text_alignment_v: 0,
+        text_alignment_h: 1,
+        use_disp2_settings: false,
+    };
+    Theme {
+        theme_id: 0,
+        name: "Default".into(),
+        comments: "Стандартна тема RustProjector".into(),
+        passive: passive.clone(),
+        passive2: passive,
+        bible: bible.clone(),
+        bible2: bible,
+        song: song.clone(),
+        song2: song,
+        announce: announce.clone(),
+        announce2: announce,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -816,5 +922,42 @@ mod tests {
         theme.save_new(&db).unwrap();
         let loaded = Theme::load(&db, 999).unwrap();
         assert_eq!(loaded.name, "Only");
+    }
+
+    #[test]
+    fn migrates_untouched_legacy_default_theme() {
+        let db = Database::open_in_memory().unwrap();
+        let mut theme = legacy_default_theme();
+        theme.save_new(&db).unwrap();
+        let id = theme.theme_id;
+
+        let mut loaded = Theme::load(&db, id).unwrap();
+        assert!(loaded.migrate_legacy_default());
+        loaded.save_update(&db).unwrap();
+
+        let migrated = Theme::load(&db, id).unwrap();
+        assert_eq!(migrated.theme_id, id);
+        assert_eq!(migrated.name, "Стандартна");
+        assert!(!migrated.song.use_shadow);
+        assert_eq!(migrated.song.text_font.family, "Segoe UI");
+        assert_eq!(migrated.song.text_font.point_size, 96);
+        assert_eq!(migrated.song.text_color, RgbColor::WHITE);
+        assert_eq!(migrated.bible.text_font.point_size, 84);
+        assert!(!migrated.bible.use_shadow);
+        assert_eq!(migrated.announce.text_font.point_size, 84);
+        assert!(!migrated.announce.use_shadow);
+    }
+
+    #[test]
+    fn keeps_edited_legacy_theme() {
+        let db = Database::open_in_memory().unwrap();
+        let mut theme = legacy_default_theme();
+        theme.song.text_color = RgbColor::new(255, 220, 120);
+        theme.save_new(&db).unwrap();
+
+        let mut loaded = Theme::load(&db, theme.theme_id).unwrap();
+        assert!(!loaded.migrate_legacy_default());
+        assert_eq!(loaded.song.text_font.point_size, 48);
+        assert_eq!(loaded.song.text_color, RgbColor::new(255, 220, 120));
     }
 }

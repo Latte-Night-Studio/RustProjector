@@ -186,7 +186,12 @@ impl App {
         } else {
             Theme::ensure_default(&db)?
         };
-        let theme = Theme::load(&db, theme_id)?;
+        let mut theme = Theme::load(&db, theme_id)?;
+        if theme.migrate_legacy_default() {
+            if let Err(err) = theme.save_update(&db) {
+                eprintln!("failed to migrate the default theme: {err}");
+            }
+        }
         settings.general.current_theme_id = theme.theme_id;
 
         if crate::remote::ensure_access_code(&mut settings) {
@@ -565,7 +570,12 @@ impl App {
 
     pub fn load_theme(&mut self, theme_id: i64) {
         match Theme::load(&self.db, theme_id) {
-            Ok(theme) => {
+            Ok(mut theme) => {
+                if theme.migrate_legacy_default() {
+                    if let Err(err) = theme.save_update(&self.db) {
+                        self.set_error("Не вдалося оновити стандартну тему", err);
+                    }
+                }
                 self.theme = theme;
                 self.settings.general.current_theme_id = self.theme.theme_id;
                 if let Err(err) = self.settings.save(&self.db) {
