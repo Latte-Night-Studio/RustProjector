@@ -41,7 +41,7 @@ RustProjector має вбудований пульт для телефона. К
 
 ### Android
 
-1. Завантажте APK `RustProjectorRemote-v0.9.0-android.apk` з [останнього релізу](https://github.com/Latte-Night-Studio/RustProjector/releases/latest).
+1. Завантажте APK `RustProjectorRemote-v0.10.0-android.apk` з [останнього релізу](https://github.com/Latte-Night-Studio/RustProjector/releases/latest).
 2. Відкрийте файл на телефоні та дозвольте встановлення з цього джерела (Android попередить, що застосунок встановлюється не з Play Market).
 3. Відкрийте **RustProjector Remote**. Застосунок знайде комп'ютер автоматично; якщо його не видно, введіть адресу та порт вручну.
 4. Введіть шестизначний код доступу. Успішне підключення запам'ятовується, тому наступного разу достатньо відкрити застосунок.
@@ -64,7 +64,7 @@ RustProjector має вбудований пульт для телефона. К
 - **Slideshows** — image collections plus PowerPoint (`.pptx`, `.pptm`, `.ppsx`, `.ppsm`) and HTML/reveal.js decks rendered into slides, stored in the database with thumbnails and reordering.
 - **Media** — image and video library. Images are rendered by the projector; videos are opened in the system default player.
 - **Schedule** — a mixed service order of songs, Bible passages, announcements, slideshows and media, saved as `.rpschedule`.
-- **Themes** — in **Settings → Themes**: separate settings for two display outputs, Bible/song/announcement/passive sections, `.rptheme` import and export.
+- **Themes** — in **Settings → Themes**: separate settings for two display outputs, Bible/song/announcement/passive sections, `.rptheme` import and export. The built-in monochrome standard theme uses large white text without shadows and fills the whole slide.
 - **Projection** — a separate fullscreen-capable window on the selected monitor with keyboard control (`←`, `→`/`Space`, `B`, `Esc`).
 - **Phone remote** — a built-in LAN server and a Rust Android app for controlling slides, songs, slideshows and Bible passages from a phone. The same codebase builds for iOS with Xcode.
 - **Polished dialogs** — song, songbook, Bible and slideshow management uses in-app modal dialogs with explicit selection, confirmation and keyboard-free operation.
@@ -107,7 +107,7 @@ The application binary is written to `target/release/rustprojector.exe`.
 To build the installer, download [NSIS 3.11](https://nsis.sourceforge.io/Download) (portable zip is enough) and run:
 
 ```powershell
-.\installer\build-installer.ps1 -Version 0.9.0 -NsisDir C:\Tools\nsis-3.11
+.\installer\build-installer.ps1 -Version 0.10.0 -NsisDir C:\Tools\nsis-3.11
 ```
 
 The installer and its SHA-256 file are written to `dist\`. The script accepts `-SourceExe` and `-OutputDir` for custom builds.
