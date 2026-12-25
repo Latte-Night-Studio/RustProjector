@@ -101,6 +101,7 @@ impl App {
             return;
         }
 
+        let mut chosen_version = None;
         widgets::command_bar(ui, |ui| {
             ui.label(RichText::new("Версія").weak());
             egui::ComboBox::from_id_salt("bible-version")
@@ -116,6 +117,7 @@ impl App {
                             )
                             .changed()
                         {
+                            chosen_version = Some(version.id);
                             self.bible_extra_sessions.clear();
                         }
                     }
@@ -139,6 +141,9 @@ impl App {
                 self.show_bible_manager = true;
             }
         });
+        if let Some(id) = chosen_version {
+            self.activate_bible_version(id);
+        }
 
         ui.add_space(ui_theme::SPACE_2);
 
@@ -396,14 +401,9 @@ impl App {
             self.bible_results.clear();
             return;
         }
-        let words: Vec<String> = query.split_whitespace().map(regex::escape).collect();
-        if words.is_empty() {
+        let Some(pattern) = rp_core::bible::search_pattern(&query, self.bible_all_words) else {
+            self.bible_results.clear();
             return;
-        }
-        let pattern = if self.bible_all_words {
-            format!("\\b({})\\b", words.join("|"))
-        } else {
-            words.join("\\W*")
         };
         let book = self.bible_scope_current.then_some(self.bible_book);
         let chapter = self.bible_scope_current.then_some(self.bible_chapter);
@@ -444,8 +444,14 @@ impl App {
             self.theme.bible.use_abbriviations,
         );
 
-        let mut text_parts = vec![primary_text.clone()];
-        let mut captions = vec![primary_caption.clone()];
+        let mut text_parts: Vec<String> = Vec::new();
+        let mut captions: Vec<String> = Vec::new();
+        if !primary_text.trim().is_empty() {
+            text_parts.push(primary_text);
+        }
+        if !primary_caption.trim().is_empty() {
+            captions.push(primary_caption);
+        }
 
         let extra_versions = [
             self.settings.bible_sets.secondary_bible.clone(),
@@ -875,9 +881,7 @@ impl App {
             });
 
         if let Some(id) = open_version {
-            self.bible_version_id = id;
-            self.bible_extra_sessions.clear();
-            self.ensure_bible_session();
+            self.activate_bible_version(id);
             self.selected_bible_version = id;
             self.tab = Tab::Bible;
             self.set_status("Версію Біблії відкрито");
@@ -897,7 +901,7 @@ impl App {
         if let Some(id) = delete_version {
             match rp_core::BibleVersion::delete(&self.db, id) {
                 Ok(()) => {
-                    self.bible_extra_sessions.remove(&id);
+                    self.bible_extra_sessions.clear();
                     self.bible_confirm_delete = 0;
                     if self.selected_bible_version == id {
                         self.selected_bible_version = 0;
@@ -907,7 +911,10 @@ impl App {
                         self.bible_version_id = 0;
                         self.bible_session = None;
                     }
-                    self.ensure_bible_session();
+                    // The stored primary may still point at the deleted id;
+                    // normalize it to an installed version (or `none`) so the
+                    // remote API and a restart agree with the desktop.
+                    self.sync_bible_primary_from_settings();
                     self.set_status("Версію Біблії видалено");
                 }
                 Err(err) => self.set_error("Не вдалося видалити версію Біблії", err),
@@ -1359,11 +1366,9 @@ impl App {
             Ok(id) => {
                 self.bible_extra_sessions.clear();
                 self.reload_bible_versions();
-                self.bible_version_id = id;
                 self.selected_bible_version = id;
                 self.bible_confirm_delete = 0;
-                self.bible_session = None;
-                self.ensure_bible_session();
+                self.activate_bible_version(id);
                 self.set_status(format!("Біблію імпортовано з {}", path.display()));
             }
             Err(err) => self.set_error("Не вдалося імпортувати Біблію", err),

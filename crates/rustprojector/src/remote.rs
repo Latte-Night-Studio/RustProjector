@@ -147,6 +147,7 @@ impl RemoteService {
                 app: APP_NAME.into(),
                 version: rp_core::APP_VERSION.into(),
                 projection: RemoteProjection::default(),
+                primary_bible_id: 0,
             },
             commands: VecDeque::new(),
             stats: RemoteStats::default(),
@@ -442,7 +443,19 @@ fn handle_request(mut request: Request, shared: &Arc<Mutex<Shared>>, db: Option<
 
     match (method, path.as_str()) {
         (Method::Get, "/api/state") => {
-            let state = lock(shared).state.clone();
+            // Read the primary Bible straight from the database on every
+            // poll: the desktop persists it whenever another version is
+            // browsed, and the phone uses the change to refresh its books.
+            let primary = db
+                .and_then(|db| primary_bible(db).ok())
+                .flatten()
+                .map(|(_, id)| id)
+                .unwrap_or(0);
+            let state = {
+                let mut shared = lock(shared);
+                shared.state.primary_bible_id = primary;
+                shared.state.clone()
+            };
             respond_json(request, 200, &state);
         }
         (Method::Get, "/api/library") => match db {
@@ -745,13 +758,13 @@ fn load_chapter(
         return Ok(None);
     };
 
-    let mut verses = Vec::new();
+    let mut verses: Vec<RemoteBibleVerse> = Vec::new();
     let mut stmt = db
         .conn()
         .prepare(
             "SELECT verse_id, verse, verse_text FROM BibleVerse \
              WHERE bible_id = ?1 AND CAST(book AS INTEGER) = ?2 AND chapter = ?3 \
-             ORDER BY verse, id",
+             ORDER BY verse, rowid",
         )
         .map_err(|error| error.to_string())?;
     let rows = stmt
@@ -764,7 +777,35 @@ fn load_chapter(
         })
         .map_err(|error| error.to_string())?;
     for row in rows {
-        verses.push(row.map_err(|error| error.to_string())?);
+        let row = row.map_err(|error| error.to_string())?;
+        // Match `BibleSession::chapter`: rows that share a verse number are
+        // one versified verse split across database rows.  The desktop joins
+        // their ids with commas and their text with spaces; the phone must
+        // receive the same shape or it shows duplicate verses and sends only
+        // half of a split verse back for projection.
+        if let Some(last) = verses.last_mut() {
+            if last.number == row.number {
+                if !row.id.trim().is_empty() {
+                    if !last.id.is_empty() {
+                        last.id.push(',');
+                    }
+                    last.id.push_str(row.id.trim());
+                }
+                let part = row.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !part.is_empty() {
+                    if !last.text.is_empty() {
+                        last.text.push(' ');
+                    }
+                    last.text.push_str(&part);
+                }
+                continue;
+            }
+        }
+        verses.push(RemoteBibleVerse {
+            id: row.id.trim().to_string(),
+            number: row.number,
+            text: row.text.split_whitespace().collect::<Vec<_>>().join(" "),
+        });
     }
     if verses.is_empty() {
         return Ok(None);
@@ -911,6 +952,192 @@ mod tests {
             ureq::Error::Status(401, _) => {}
             other => panic!("unexpected error: {other:?}"),
         }
+        drop(service);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn insert_test_bible(
+        db: &Database,
+        name: &str,
+        book_id: i32,
+        book_name: &str,
+        chapter_count: i32,
+        rows: &[(i32, i32, &str, &str)],
+    ) -> i64 {
+        let conn = db.conn();
+        conn.execute(
+            "INSERT INTO BibleVersions (bible_name, abbreviation, information, right_to_left) \
+             VALUES (?1, 'TST', '', 0)",
+            (name,),
+        )
+        .unwrap();
+        let version_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO BibleBooks (bible_id, id, book_name, chapter_count) \
+             VALUES (?1, ?2, ?3, ?4)",
+            (version_id.to_string(), book_id, book_name, chapter_count),
+        )
+        .unwrap();
+        for (chapter, verse, verse_id, text) in rows {
+            conn.execute(
+                "INSERT INTO BibleVerse (verse_id, bible_id, book, chapter, verse, verse_text) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                (
+                    *verse_id,
+                    version_id.to_string(),
+                    book_id.to_string(),
+                    *chapter,
+                    *verse,
+                    *text,
+                ),
+            )
+            .unwrap();
+        }
+        version_id
+    }
+
+    fn set_test_primary(db: &Database, primary: &str) {
+        let mut settings = Settings::load(db).unwrap();
+        settings.bible_sets.primary_bible = primary.to_string();
+        settings.save(db).unwrap();
+    }
+
+    #[test]
+    fn remote_bible_api_merges_split_verses_and_tracks_primary() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustprojector-remote-bible-{}",
+            rand::random::<u32>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("remote-test.rpdb");
+        let (first_id, second_id) = {
+            let db = Database::open(&path).unwrap();
+            let first = insert_test_bible(
+                &db,
+                "Перша",
+                43,
+                "Від Івана",
+                21,
+                &[
+                    (3, 16, "16a", "Так бо Бог"),
+                    (3, 16, "16b", "полюбив світ"),
+                    (3, 17, "17", "Ім'я Ісуса"),
+                ],
+            );
+            let second = insert_test_bible(
+                &db,
+                "Друга",
+                41,
+                "Марка",
+                16,
+                &[(1, 1, "41:1:1", "Друга версія")],
+            );
+            set_test_primary(&db, &first.to_string());
+            (first, second)
+        };
+
+        let remote_settings = rp_core::RemoteSettings {
+            enabled: false,
+            port: free_port(),
+            access_code: "123456".into(),
+        };
+        let mut service = RemoteService::new(&remote_settings, &path);
+        service.configure(true, remote_settings.port, "123456");
+        assert!(service.is_running(), "{:?}", service.error);
+        let base = format!("http://127.0.0.1:{}", service.port);
+
+        let state: RemoteState = decode(
+            ureq::get(&format!("{base}/api/state"))
+                .set(CODE_HEADER, "123456")
+                .call()
+                .unwrap(),
+        );
+        assert_eq!(state.primary_bible_id, first_id);
+
+        let library: RemoteLibrary = decode(
+            ureq::get(&format!("{base}/api/library"))
+                .set(CODE_HEADER, "123456")
+                .call()
+                .unwrap(),
+        );
+        assert_eq!(library.primary_bible_id, first_id);
+        assert_eq!(library.bibles.len(), 2);
+
+        let books: RemoteBibleBooks = decode(
+            ureq::post(&format!("{base}/api/bible/books"))
+                .set(CODE_HEADER, "123456")
+                .send_string("{}")
+                .unwrap(),
+        );
+        assert_eq!(books.version.id, first_id);
+        assert_eq!(books.books.len(), 1);
+        assert_eq!(books.books[0].id, 43);
+        assert_eq!(books.books[0].name, "Від Івана");
+
+        let chapter: RemoteBibleChapter = decode(
+            ureq::post(&format!("{base}/api/bible/chapter"))
+                .set(CODE_HEADER, "123456")
+                .send_string(r#"{"book":43,"chapter":3}"#)
+                .unwrap(),
+        );
+        assert_eq!(chapter.verses.len(), 2);
+        assert_eq!(chapter.verses[0].id, "16a,16b");
+        assert_eq!(chapter.verses[0].number, 16);
+        assert_eq!(chapter.verses[0].text, "Так бо Бог полюбив світ");
+        assert_eq!(chapter.verses[1].id, "17");
+        assert_eq!(chapter.verses[1].text, "Ім'я Ісуса");
+
+        // Switching the persisted primary version must be visible to the
+        // phone immediately, and the books/chapter endpoints must follow it.
+        {
+            let db = Database::open(&path).unwrap();
+            set_test_primary(&db, &second_id.to_string());
+        }
+        let state: RemoteState = decode(
+            ureq::get(&format!("{base}/api/state"))
+                .set(CODE_HEADER, "123456")
+                .call()
+                .unwrap(),
+        );
+        assert_eq!(state.primary_bible_id, second_id);
+
+        let books: RemoteBibleBooks = decode(
+            ureq::post(&format!("{base}/api/bible/books"))
+                .set(CODE_HEADER, "123456")
+                .send_string("{}")
+                .unwrap(),
+        );
+        assert_eq!(books.version.id, second_id);
+        assert_eq!(books.books[0].id, 41);
+
+        let chapter: RemoteBibleChapter = decode(
+            ureq::post(&format!("{base}/api/bible/chapter"))
+                .set(CODE_HEADER, "123456")
+                .send_string(r#"{"book":41,"chapter":1}"#)
+                .unwrap(),
+        );
+        assert_eq!(chapter.verses[0].id, "41:1:1");
+        assert_eq!(chapter.verses[0].text, "Друга версія");
+
+        {
+            let db = Database::open(&path).unwrap();
+            set_test_primary(&db, "none");
+        }
+        let state: RemoteState = decode(
+            ureq::get(&format!("{base}/api/state"))
+                .set(CODE_HEADER, "123456")
+                .call()
+                .unwrap(),
+        );
+        assert_eq!(state.primary_bible_id, 0);
+        match ureq::post(&format!("{base}/api/bible/books"))
+            .set(CODE_HEADER, "123456")
+            .send_string("{}")
+        {
+            Err(ureq::Error::Status(404, _)) => {}
+            other => panic!("expected 404, got {other:?}"),
+        }
+
         drop(service);
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -530,25 +530,11 @@ fn draw_text_slide(ui: &Ui, rect: Rect, slide: &TextSlide, images: &mut ImageCac
     }
 
     let main_height = (bottom - top).max(10.0);
-    let mut main_rect = Rect::from_min_size(
+    let main_rect = Rect::from_min_size(
         Pos2::new(content.left(), top),
         Vec2::new(content.width(), main_height),
     );
-
-    // Apply the `screenUse` / `screenPosition` theme settings, like the
-    // original `displayScreen.cpp`.
-    let screen_use = (style.screen_use.clamp(25, 100) as f32) / 100.0;
-    let used_height = main_rect.height() * screen_use;
-    if used_height < main_rect.height() {
-        main_rect = if style.screen_position == 0 {
-            Rect::from_min_size(main_rect.min, Vec2::new(main_rect.width(), used_height))
-        } else {
-            Rect::from_min_size(
-                Pos2::new(main_rect.left(), main_rect.bottom() - used_height),
-                Vec2::new(main_rect.width(), used_height),
-            )
-        };
-    }
+    let main_rect = screen_rect(main_rect, style.screen_use, style.screen_position);
 
     draw_fitted_text(
         &painter,
@@ -562,6 +548,25 @@ fn draw_text_slide(ui: &Ui, rect: Rect, slide: &TextSlide, images: &mut ImageCac
         scale,
         true,
     );
+}
+
+/// Apply the `screenUse` / `screenPosition` theme settings to the text area,
+/// like the original `displayScreen.cpp`: 0 = top, 1 = centre, 2 = bottom.
+fn screen_rect(main_rect: Rect, screen_use: i32, screen_position: i32) -> Rect {
+    let screen_use = (screen_use.clamp(25, 100) as f32) / 100.0;
+    let used_height = main_rect.height() * screen_use;
+    if used_height >= main_rect.height() {
+        return main_rect;
+    }
+    let top = match screen_position {
+        0 => main_rect.top(),
+        1 => main_rect.top() + (main_rect.height() - used_height) / 2.0,
+        _ => main_rect.bottom() - used_height,
+    };
+    Rect::from_min_size(
+        Pos2::new(main_rect.left(), top),
+        Vec2::new(main_rect.width(), used_height),
+    )
 }
 
 /// Compose the ending string of a song, following `displayScreen.cpp`.
@@ -581,5 +586,31 @@ pub fn song_ending(theme_ending_type: i32, words_by: &str, music_by: &str) -> St
             (true, true) => "*    *    *".into(),
         },
         _ => "*    *    *".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_rect_positions_the_used_area() {
+        let main = Rect::from_min_size(Pos2::new(10.0, 100.0), Vec2::new(200.0, 400.0));
+        let top = screen_rect(main, 50, 0);
+        assert_eq!(top.min, Pos2::new(10.0, 100.0));
+        assert_eq!(top.height(), 200.0);
+
+        let centre = screen_rect(main, 50, 1);
+        assert_eq!(centre.min, Pos2::new(10.0, 200.0));
+        assert_eq!(centre.height(), 200.0);
+
+        let bottom = screen_rect(main, 50, 2);
+        assert_eq!(bottom.min, Pos2::new(10.0, 300.0));
+        assert_eq!(bottom.height(), 200.0);
+
+        // Full height and out-of-range values stay inside the original area.
+        let full = screen_rect(main, 100, 1);
+        assert_eq!(full, main);
+        assert_eq!(screen_rect(main, 25, 9).bottom(), main.bottom());
     }
 }

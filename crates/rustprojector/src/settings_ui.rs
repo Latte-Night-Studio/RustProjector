@@ -269,7 +269,10 @@ impl App {
 
         if save {
             match self.settings.save(&self.db) {
-                Ok(()) => self.set_status("Налаштування збережено"),
+                Ok(()) => {
+                    self.set_status("Налаштування збережено");
+                    self.sync_bible_primary_from_settings();
+                }
                 Err(err) => self.set_error("Не вдалося зберегти налаштування", err),
             }
         }
@@ -289,6 +292,7 @@ impl App {
                     }
                     self.monitors = widgets::monitor_rects();
                     self.set_status("Налаштування перезавантажено");
+                    self.sync_bible_primary_from_settings();
                 }
                 Err(err) => self.set_error("Не вдалося перезавантажити налаштування", err),
             }
@@ -1175,7 +1179,7 @@ fn bible_version_combo(
         .selected_text(label)
         .show_ui(ui, |ui| {
             if ui
-                .selectable_value(value, "немає".to_string(), "Немає")
+                .selectable_value(value, "none".to_string(), "Немає")
                 .clicked()
             {
                 return;

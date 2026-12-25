@@ -144,7 +144,7 @@ impl BibleSession {
         {
             let mut stmt = conn.prepare(
                 "SELECT verse_id, book, chapter, verse, verse_text FROM BibleVerse WHERE bible_id = ?1 \
-                 ORDER BY CAST(book AS INTEGER), chapter, verse",
+                 ORDER BY CAST(book AS INTEGER), chapter, verse, rowid",
             )?;
             let rows = stmt.query_map(params![version_id.to_string()], |row| {
                 Ok(BibleVerse {
@@ -325,8 +325,45 @@ impl BibleSession {
     }
 }
 
+/// Build the regular expression passed to [`BibleSession::search`] for a user
+/// query. Leading/trailing punctuation is ignored so pasted words such as
+/// `Бог,` still match; returns `None` when the query has no searchable words.
+pub fn search_pattern(query: &str, all_words: bool) -> Option<String> {
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(|word| {
+            word.trim_matches(|character: char| !character.is_alphanumeric())
+                .trim()
+        })
+        .filter(|word| !word.is_empty())
+        .map(regex::escape)
+        .collect();
+    if words.is_empty() {
+        return None;
+    }
+    if all_words {
+        Some(format!("\\b({})\\b", words.join("|")))
+    } else {
+        Some(words.join("\\W*"))
+    }
+}
+
+fn normalize_verse_text(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn marked_verse(number: i32, text: &str) -> String {
+    if text.is_empty() {
+        format!("({number})")
+    } else {
+        format!("({number}) {text}")
+    }
+}
+
 /// Build the text and caption for one Bible version from a comma separated list
-/// of verse ids.  This is a port of `Bible::getVerseAndCaption`.
+/// of verse ids.  This is a port of `Bible::getVerseAndCaption`, extended to
+/// keep selections in canonical order and to handle verses from more than one
+/// chapter or book.
 pub fn build_verse_and_caption(
     verses: &[BibleVerse],
     books: &[BibleBook],
@@ -334,86 +371,121 @@ pub fn build_verse_and_caption(
     verse_ids: &str,
     use_abbr: bool,
 ) -> (String, String) {
-    let ids: Vec<&str> = verse_ids.split(',').filter(|s| !s.is_empty()).collect();
-    if ids.is_empty() {
+    if !verse_ids.split(',').any(|id| !id.trim().is_empty()) {
         return (String::new(), String::new());
     }
 
-    let mut selected: Vec<&BibleVerse> = Vec::new();
-    for id in &ids {
-        for v in verses {
-            if v.verse_id == *id {
-                selected.push(v);
-            }
+    // A merged chapter row joins the ids of its database rows with commas.
+    // Usually those ids are distinct, but a legacy database may split one
+    // verse across rows that share the same verse id: in that case the n-th
+    // occurrence of an id selects the n-th matching row.  Extra repeated ids
+    // without a matching row are ignored.
+    let mut occurrences: Vec<(&str, usize)> = Vec::new();
+    let mut selected: Vec<(usize, &BibleVerse)> = Vec::new();
+    for id in verse_ids
+        .split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        let occurrence =
+            if let Some((_, count)) = occurrences.iter_mut().find(|(known, _)| *known == id) {
+                let current = *count;
+                *count += 1;
+                current
+            } else {
+                occurrences.push((id, 1));
+                0
+            };
+        if let Some((index, verse)) = verses
+            .iter()
+            .enumerate()
+            .filter(|(_, verse)| verse.verse_id == id)
+            .nth(occurrence)
+        {
+            selected.push((index, verse));
         }
     }
     if selected.is_empty() {
         return (String::new(), String::new());
     }
+    // Selection order is click order, not Bible order.  Sorting also makes a
+    // merged row list (`verse_id` with commas) independent of how the rows
+    // were entered.
+    selected.sort_by_key(|(index, verse)| (verse.book, verse.chapter, verse.verse_number, *index));
 
-    let book = selected[0].book;
-    let chapter = selected[0].chapter;
-    let mut verse_nfirst = selected[0].verse_number;
-    let mut verse_show = String::new();
-    let mut caption = String::new();
-
-    if !verse_ids.contains(',') {
-        // Single verse: no verse number in the text, simple `chapter:verse`
-        // caption.
-        verse_show = selected[0].verse_text.trim().to_string();
-        caption = format!("{}:{}", chapter, verse_nfirst);
-    } else {
-        let mut verse_nold: Option<i32> = None;
-        let mut first = true;
-        for bv in selected {
-            let verse_n = bv.verse_number;
-            if first {
-                verse_nfirst = verse_n;
-                first = false;
+    let mut groups: Vec<((i32, i32), Vec<&BibleVerse>)> = Vec::new();
+    for (_, verse) in selected {
+        let key = (verse.book, verse.chapter);
+        if let Some((last_key, list)) = groups.last_mut() {
+            if *last_key == key {
+                list.push(verse);
+                continue;
             }
-
-            if Some(verse_n) == verse_nold {
-                if verse_n == verse_nfirst {
-                    caption = format!("{}:{}", chapter, verse_n);
-                    // Remove the verse-number prefix inserted for the first row
-                    // and append the remaining text of the same verse.
-                    if let Some(pos) = verse_show.find(')') {
-                        verse_show = verse_show[pos + 1..].trim_start().to_string();
-                    }
-                } else {
-                    caption = format!("{}:{}-{}", chapter, verse_nfirst, verse_n);
-                }
-                verse_show.push(' ');
-                verse_show.push_str(bv.verse_text.trim());
-            } else {
-                caption = format!("{}:{}-{}", chapter, verse_nfirst, verse_n);
-                verse_show.push_str(&format!(" ({}) {}", verse_n, bv.verse_text.trim()));
-                if !verse_show.starts_with(" (") {
-                    verse_show = format!(" ({}) {}", verse_nfirst, verse_show);
-                }
-            }
-            verse_nold = Some(verse_n);
         }
+        groups.push((key, vec![verse]));
     }
 
-    let book_name = books
-        .iter()
-        .find(|b| b.book_id == book)
-        .map(|b| b.book.clone())
-        .unwrap_or_default();
+    let multiple_groups = groups.len() > 1;
+    let mut text_groups: Vec<String> = Vec::with_capacity(groups.len());
+    let mut captions: Vec<String> = Vec::with_capacity(groups.len());
 
-    let mut caption_full = format!("{} {}", book_name, caption);
+    for ((book, chapter), group) in &groups {
+        let mut lines: Vec<(i32, String)> = Vec::new();
+        for verse in group {
+            let part = normalize_verse_text(&verse.verse_text);
+            if let Some((number, text)) = lines.last_mut() {
+                if *number == verse.verse_number {
+                    if !part.is_empty() {
+                        if !text.is_empty() {
+                            text.push(' ');
+                        }
+                        text.push_str(&part);
+                    }
+                    continue;
+                }
+            }
+            lines.push((verse.verse_number, part));
+        }
+
+        let first = lines.first().map(|(number, _)| *number).unwrap_or(0);
+        let last = lines.last().map(|(number, _)| *number).unwrap_or(first);
+        let reference = if lines.len() <= 1 || first == last {
+            format!("{chapter}:{first}")
+        } else {
+            format!("{chapter}:{first}-{last}")
+        };
+        let book_name = books
+            .iter()
+            .find(|item| item.book_id == *book)
+            .map(|item| normalize_verse_text(&item.book))
+            .unwrap_or_default();
+        if book_name.is_empty() {
+            captions.push(reference);
+        } else {
+            captions.push(format!("{book_name} {reference}"));
+        }
+
+        let group_text = if lines.len() <= 1 && !multiple_groups {
+            lines
+                .first()
+                .map(|(_, text)| text.clone())
+                .unwrap_or_default()
+        } else {
+            lines
+                .iter()
+                .map(|(number, text)| marked_verse(*number, text))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        text_groups.push(group_text);
+    }
+
+    let mut caption_full = captions.join("; ");
     if use_abbr && !abbreviation.trim().is_empty() {
         caption_full = format!("{} ({})", caption_full, abbreviation.trim());
     }
 
-    (
-        verse_show.split_whitespace().collect::<Vec<_>>().join(" "),
-        caption_full
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
+    (text_groups.join("\n\n"), caption_full)
 }
 
 /// Compose up to three Bible versions into the display structure used by the
@@ -475,6 +547,55 @@ pub fn compose_verse(
 mod tests {
     use super::*;
 
+    fn books() -> Vec<BibleBook> {
+        vec![
+            BibleBook {
+                book: "Від Івана".into(),
+                book_id: 43,
+                chapter_count: 21,
+            },
+            BibleBook {
+                book: "Марка".into(),
+                book_id: 41,
+                chapter_count: 16,
+            },
+        ]
+    }
+
+    fn verse(id: &str, book: i32, chapter: i32, number: i32, text: &str) -> BibleVerse {
+        BibleVerse {
+            verse_id: id.into(),
+            book,
+            chapter,
+            verse_number: number,
+            verse_text: text.into(),
+        }
+    }
+
+    fn search_session() -> BibleSession {
+        BibleSession {
+            version: BibleVersion {
+                id: 1,
+                name: "Тест".into(),
+                abbreviation: "TST".into(),
+                ..Default::default()
+            },
+            books: books(),
+            verses: vec![
+                verse(
+                    "43:3:16",
+                    43,
+                    3,
+                    16,
+                    "Так бо Бог полюбив світ, що дав Сина Свого Однородженого",
+                ),
+                verse("43:3:17", 43, 3, 17, "Ім'я Ісуса — спасіння для народу."),
+                verse("43:4:1", 43, 4, 1, "Полюбив Бог людей, але не світ."),
+            ],
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn merges_verse_rows() {
         let books = vec![BibleBook {
@@ -501,5 +622,168 @@ mod tests {
         let (text, caption) = build_verse_and_caption(&verses, &books, "KJV", "1,2", false);
         assert_eq!(text, "For God so loved");
         assert_eq!(caption, "John 3:16");
+    }
+
+    #[test]
+    fn single_verse_has_no_marker_and_appends_abbreviation() {
+        let verses = vec![verse("43:3:16", 43, 3, 16, "Так бо Бог полюбив світ")];
+        let (text, caption) = build_verse_and_caption(&verses, &books(), "UBIO", "43:3:16", false);
+        assert_eq!(text, "Так бо Бог полюбив світ");
+        assert_eq!(caption, "Від Івана 3:16");
+
+        let (_, caption) = build_verse_and_caption(&verses, &books(), "UBIO", "43:3:16", true);
+        assert_eq!(caption, "Від Івана 3:16 (UBIO)");
+    }
+
+    #[test]
+    fn multiple_verses_use_canonical_order_and_range_caption() {
+        let verses = vec![
+            verse("43:3:16", 43, 3, 16, "Перший вірш"),
+            verse("43:3:17", 43, 3, 17, "Другий вірш"),
+        ];
+        // Clicked in reverse order, displayed in Bible order.
+        let (text, caption) =
+            build_verse_and_caption(&verses, &books(), "UBIO", "43:3:17,43:3:16", false);
+        assert_eq!(text, "(16) Перший вірш (17) Другий вірш");
+        assert_eq!(caption, "Від Івана 3:16-17");
+    }
+
+    #[test]
+    fn merged_rows_with_adjacent_verse_keep_single_marker_per_verse() {
+        let verses = vec![
+            verse("a", 43, 3, 16, "For God"),
+            verse("b", 43, 3, 16, "so loved"),
+            verse("c", 43, 3, 17, "the world"),
+        ];
+        let (text, caption) = build_verse_and_caption(&verses, &books(), "KJV", "a,b,c", false);
+        assert_eq!(text, "(16) For God so loved (17) the world");
+        assert_eq!(caption, "Від Івана 3:16-17");
+    }
+
+    #[test]
+    fn merged_rows_sharing_a_verse_id_keep_all_parts() {
+        let verses = vec![
+            verse("43:3:16", 43, 3, 16, "Для Бога"),
+            verse("43:3:16", 43, 3, 16, "так полюбив"),
+            verse("43:3:17", 43, 3, 17, "Ім'я"),
+        ];
+        // `BibleSession::chapter` joins the ids of the two 3:16 rows into
+        // `43:3:16,43:3:16`; each occurrence must select its own row.
+        let (text, caption) =
+            build_verse_and_caption(&verses, &books(), "UBIO", "43:3:16,43:3:16", false);
+        assert_eq!(text, "Для Бога так полюбив");
+        assert_eq!(caption, "Від Івана 3:16");
+
+        // A repeated single id without a second database row must not double
+        // the verse.
+        let (text, caption) =
+            build_verse_and_caption(&verses[2..], &books(), "UBIO", "43:3:17,43:3:17", false);
+        assert_eq!(text, "Ім'я");
+        assert_eq!(caption, "Від Івана 3:17");
+    }
+
+    #[test]
+    fn non_contiguous_verses_keep_a_range_caption() {
+        let verses = vec![
+            verse("43:3:16", 43, 3, 16, "Перший"),
+            verse("43:3:18", 43, 3, 18, "Третій"),
+        ];
+        let (text, caption) =
+            build_verse_and_caption(&verses, &books(), "UBIO", "43:3:18,43:3:16", false);
+        assert_eq!(text, "(16) Перший (18) Третій");
+        assert_eq!(caption, "Від Івана 3:16-18");
+    }
+
+    #[test]
+    fn cross_chapter_selection_gets_one_caption_per_chapter() {
+        let verses = vec![
+            verse("43:3:16", 43, 3, 16, "Так бо Бог полюбив світ"),
+            verse("43:4:1", 43, 4, 1, "Полюбив Бог людей"),
+            verse("43:4:2", 43, 4, 2, "але не світ"),
+        ];
+        let (text, caption) =
+            build_verse_and_caption(&verses, &books(), "UBIO", "43:4:2,43:3:16,43:4:1", false);
+        assert_eq!(
+            text,
+            "(16) Так бо Бог полюбив світ\n\n(1) Полюбив Бог людей (2) але не світ"
+        );
+        assert_eq!(caption, "Від Івана 3:16; Від Івана 4:1-2");
+    }
+
+    #[test]
+    fn cross_book_selection_uses_each_book_name() {
+        let verses = vec![
+            verse("43:3:16", 43, 3, 16, "Так бо Бог полюбив світ"),
+            verse("41:1:1", 41, 1, 1, "Початок Євангелії"),
+        ];
+        let (text, caption) =
+            build_verse_and_caption(&verses, &books(), "UBIO", "43:3:16,41:1:1", true);
+        // Mark (book id 41) precedes John (book id 43) in canonical order.
+        assert_eq!(
+            text,
+            "(1) Початок Євангелії\n\n(16) Так бо Бог полюбив світ"
+        );
+        assert_eq!(caption, "Марка 1:1; Від Івана 3:16 (UBIO)");
+    }
+
+    #[test]
+    fn duplicate_and_missing_ids_are_ignored() {
+        let verses = vec![verse("43:3:16", 43, 3, 16, "Так бо Бог полюбив світ")];
+        let (text, caption) =
+            build_verse_and_caption(&verses, &books(), "UBIO", "43:3:16,43:3:16,missing", false);
+        assert_eq!(text, "Так бо Бог полюбив світ");
+        assert_eq!(caption, "Від Івана 3:16");
+    }
+
+    #[test]
+    fn search_pattern_rejects_punctuation_only() {
+        assert!(search_pattern("", true).is_none());
+        assert!(search_pattern(" !!! ... ", false).is_none());
+
+        let session = search_session();
+        let pattern = search_pattern("ім'я", true).unwrap();
+        let results = session.search(true, &pattern, None, None);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].verse_id, "43:3:17");
+    }
+
+    #[test]
+    fn search_all_words_and_phrase_order() {
+        let session = search_session();
+
+        let pattern = search_pattern("Бог полюбив", false).unwrap();
+        let phrase = session.search(false, &pattern, None, None);
+        assert_eq!(phrase.len(), 1);
+        assert_eq!(phrase[0].verse_id, "43:3:16");
+
+        let pattern = search_pattern("Бог полюбив", true).unwrap();
+        let all = session.search(true, &pattern, None, None);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].verse_id, "43:3:16");
+        assert_eq!(all[1].verse_id, "43:4:1");
+
+        let pattern = search_pattern("полюбив Бог", false).unwrap();
+        let reversed = session.search(false, &pattern, None, None);
+        assert_eq!(reversed.len(), 1);
+        assert_eq!(reversed[0].verse_id, "43:4:1");
+    }
+
+    #[test]
+    fn search_ignores_pasted_punctuation_and_respects_scope() {
+        let session = search_session();
+
+        let pattern = search_pattern("Бог, полюбив.", true).unwrap();
+        let all = session.search(true, &pattern, None, None);
+        assert_eq!(all.len(), 2);
+
+        let pattern = search_pattern("Бог, полюбив.", false).unwrap();
+        let phrase = session.search(false, &pattern, None, None);
+        assert_eq!(phrase.len(), 1);
+        assert_eq!(phrase[0].chapter, "3");
+
+        let pattern = search_pattern("Бог", true).unwrap();
+        let chapter = session.search(true, &pattern, Some(43), Some(4));
+        assert_eq!(chapter.len(), 1);
+        assert_eq!(chapter[0].verse_id, "43:4:1");
     }
 }

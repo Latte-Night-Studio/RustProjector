@@ -292,7 +292,7 @@ impl App {
             self.selected_slideshow = self.slideshow_infos.first().map(|s| s.id).unwrap_or(0);
         }
         self.ensure_slideshow_loaded();
-        self.ensure_bible_session();
+        self.sync_bible_primary_from_settings();
     }
 
     pub fn set_status(&mut self, message: impl Into<String>) {
@@ -392,6 +392,70 @@ impl App {
             }
             Err(err) => self.set_error("Не вдалося завантажити версії Біблії", err),
         }
+    }
+
+    /// Resolve a stored primary Bible setting to an installed version id.
+    /// A missing, legacy or deleted value falls back to the first installed
+    /// version so the Bible tab always has a version to show.
+    pub fn resolve_primary_bible(&self, value: &str) -> i64 {
+        value
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|id| self.bible_versions.iter().any(|v| v.id == *id))
+            .or_else(|| self.bible_versions.first().map(|v| v.id))
+            .unwrap_or(0)
+    }
+
+    /// Persist only the primary Bible id so the phone remote and a restart
+    /// always agree with the version browsed on the desktop. Other settings
+    /// are reloaded from the database first, keeping unsaved Settings edits
+    /// untouched.
+    fn persist_primary_bible(&mut self, id: i64) {
+        let canonical = if id > 0 {
+            id.to_string()
+        } else {
+            "none".to_string()
+        };
+        match Settings::load(&self.db) {
+            Ok(mut stored) => {
+                if stored.bible_sets.primary_bible != canonical {
+                    stored.bible_sets.primary_bible = canonical.clone();
+                    if let Err(err) = stored.save(&self.db) {
+                        self.set_error("Не вдалося зберегти основну версію Біблії", err);
+                    }
+                }
+            }
+            Err(err) => self.set_error("Не вдалося зберегти основну версію Біблії", err),
+        }
+        self.settings.bible_sets.primary_bible = canonical;
+    }
+
+    /// Make `id` the active and persisted primary Bible version and load its
+    /// session. Unknown ids clear the primary selection instead.
+    pub fn activate_bible_version(&mut self, id: i64) {
+        let id = if self.bible_versions.iter().any(|v| v.id == id) {
+            id
+        } else {
+            0
+        };
+        self.bible_extra_sessions.clear();
+        self.bible_version_id = id;
+        self.persist_primary_bible(id);
+        self.ensure_bible_session();
+    }
+
+    /// Align the active Bible session with the persisted primary setting after
+    /// startup, Settings Save/Reject or version deletion. Missing or deleted
+    /// ids fall back to the first installed version and are written back so
+    /// the desktop and the remote API never point at different versions.
+    pub fn sync_bible_primary_from_settings(&mut self) {
+        let stored = self.settings.bible_sets.primary_bible.clone();
+        let target = self.resolve_primary_bible(&stored);
+        self.bible_extra_sessions.clear();
+        self.bible_version_id = target;
+        self.persist_primary_bible(target);
+        self.ensure_bible_session();
     }
 
     pub fn ensure_bible_session(&mut self) {
@@ -1507,11 +1571,9 @@ impl eframe::App for App {
             Some(Ok(downloaded)) => {
                 self.bible_extra_sessions.clear();
                 self.reload_bible_versions();
-                self.bible_version_id = downloaded.version_id;
                 self.selected_bible_version = downloaded.version_id;
                 self.bible_confirm_delete = 0;
-                self.bible_session = None;
-                self.ensure_bible_session();
+                self.activate_bible_version(downloaded.version_id);
                 self.set_status(format!(
                     "Біблію «{}» завантажено ({} віршів)",
                     downloaded.name, downloaded.verses

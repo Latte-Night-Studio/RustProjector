@@ -30,6 +30,11 @@ pub struct RemoteState {
     pub app: String,
     pub version: String,
     pub projection: RemoteProjection,
+    /// Installed id of the primary Bible version selected on the desktop, or
+    /// zero when none is selected.  The phone watches this value so its cached
+    /// book list and open chapter are refreshed when the desktop switches
+    /// versions.
+    pub primary_bible_id: i64,
 }
 
 /// What is currently on the projector.

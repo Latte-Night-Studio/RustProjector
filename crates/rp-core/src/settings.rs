@@ -271,14 +271,27 @@ fn parse_sp_main(blob: &str) -> SpMainSettings {
     out
 }
 
+/// Normalize a Bible version reference stored in the settings blob.
+/// `none` is the canonical "no version" value; older builds wrote the
+/// localized label `немає` or an empty string.
+pub fn normalize_bible_value(value: &str) -> String {
+    let value = value.trim();
+    if value.is_empty() || value.eq_ignore_ascii_case("none") || value.to_lowercase() == "немає"
+    {
+        "none".to_string()
+    } else {
+        value.to_string()
+    }
+}
+
 fn parse_bible(blob: &str, with_operator: bool) -> BibleVersionSettings {
     let mut out = BibleVersionSettings::default();
     for (name, value) in parse_pairs(blob) {
         match name.as_str() {
-            "primary" => out.primary_bible = value,
-            "secondary" => out.secondary_bible = value,
-            "trinary" => out.trinary_bible = value,
-            "operator" if with_operator => out.operator_bible = value,
+            "primary" => out.primary_bible = normalize_bible_value(&value),
+            "secondary" => out.secondary_bible = normalize_bible_value(&value),
+            "trinary" => out.trinary_bible = normalize_bible_value(&value),
+            "operator" if with_operator => out.operator_bible = normalize_bible_value(&value),
             _ => {}
         }
     }
@@ -329,10 +342,15 @@ fn sp_main_to_string(s: &SpMainSettings) -> String {
 fn bible_to_string(b: &BibleVersionSettings, with_operator: bool) -> String {
     let mut out = format!(
         "primary = {}\nsecondary = {}\ntrinary = {}",
-        b.primary_bible, b.secondary_bible, b.trinary_bible
+        normalize_bible_value(&b.primary_bible),
+        normalize_bible_value(&b.secondary_bible),
+        normalize_bible_value(&b.trinary_bible)
     );
     if with_operator {
-        out.push_str(&format!("\noperator = {}", b.operator_bible));
+        out.push_str(&format!(
+            "\noperator = {}",
+            normalize_bible_value(&b.operator_bible)
+        ));
     }
     out
 }
@@ -398,6 +416,20 @@ mod tests {
     fn hex_roundtrip() {
         let data = vec![0, 1, 15, 16, 255];
         assert_eq!(decode_hex(&encode_hex(&data)), data);
+    }
+
+    #[test]
+    fn normalizes_legacy_none_bible_values() {
+        let parsed = parse_bible(
+            "primary = немає\nsecondary = \ntrinary = 2\noperator = Немає",
+            true,
+        );
+        assert_eq!(parsed.primary_bible, "none");
+        assert_eq!(parsed.secondary_bible, "none");
+        assert_eq!(parsed.trinary_bible, "2");
+        assert_eq!(parsed.operator_bible, "none");
+        assert!(bible_to_string(&parsed, true).contains("primary = none"));
+        assert!(!bible_to_string(&parsed, true).contains("немає"));
     }
 
     #[test]

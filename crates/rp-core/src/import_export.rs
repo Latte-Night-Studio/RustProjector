@@ -138,7 +138,7 @@ pub fn export_bible(db: &Database, bible_id: i64, path: impl AsRef<Path>) -> Res
     let verses = conn
         .prepare(
             "SELECT verse_id, book, chapter, verse, verse_text FROM BibleVerse \
-             WHERE bible_id = ?1 ORDER BY CAST(book AS INTEGER), chapter, verse",
+             WHERE bible_id = ?1 ORDER BY CAST(book AS INTEGER), chapter, verse, rowid",
         )?
         .query_map(params![id_text], |row| {
             Ok(BibleVerse {

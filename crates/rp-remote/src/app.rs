@@ -185,6 +185,13 @@ impl RemoteApp {
         self.status = ConnectionStatus::Connecting;
         self.attempted = true;
         self.view = View::Connect;
+        // Never show data cached from a previous server or connection while
+        // the new session loads; the client refetches it after connecting.
+        self.library = None;
+        self.state = RemoteState::default();
+        self.open_song = None;
+        self.song_book = None;
+        self.reset_bible_view();
         if let Some(server) = self
             .discovered
             .iter()
@@ -267,6 +274,15 @@ impl RemoteApp {
         }
     }
 
+    fn reset_bible_view(&mut self) {
+        self.books = None;
+        self.bible_book = None;
+        self.bible_chapter = None;
+        self.chapter = None;
+        self.chapter_request = None;
+        self.bible_selection.clear();
+    }
+
     fn poll_events(&mut self) {
         let events = self.client.poll();
         for event in events {
@@ -285,7 +301,28 @@ impl RemoteApp {
                     self.status = status;
                 }
                 ClientEvent::State(state) => {
+                    let primary = state.primary_bible_id;
+                    let library_primary = self
+                        .library
+                        .as_ref()
+                        .map(|library| library.primary_bible_id);
+                    let books_primary = self.books.as_ref().map(|books| books.version.id);
+                    let primary_changed = library_primary.is_some_and(|id| id != primary)
+                        || books_primary.is_some_and(|id| id != primary);
                     self.state = state;
+                    if primary_changed {
+                        // The desktop switched its primary Bible version.
+                        // Drop the cached version's books and chapter and ask
+                        // for the new ones so verse ids stay in sync.
+                        self.reset_bible_view();
+                        if let Some(library) = self.library.as_mut() {
+                            library.primary_bible_id = primary;
+                        }
+                        self.client.refresh_library();
+                        if primary > 0 {
+                            self.client.request_books();
+                        }
+                    }
                 }
                 ClientEvent::Library(library) => {
                     if let Some(book) = &self.song_book {
@@ -298,21 +335,47 @@ impl RemoteApp {
                             self.open_song = None;
                         }
                     }
+                    let previous_primary = self
+                        .library
+                        .as_ref()
+                        .map(|previous| previous.primary_bible_id);
+                    let primary = library.primary_bible_id;
+                    let primary_changed = previous_primary.is_some_and(|id| id != primary);
                     self.library = Some(library);
+                    if primary_changed {
+                        self.reset_bible_view();
+                        if primary > 0 {
+                            self.client.request_books();
+                        }
+                    }
                 }
                 ClientEvent::Books(books) => {
-                    if let Some(book) = self.bible_book {
+                    let version_changed = self
+                        .books
+                        .as_ref()
+                        .is_some_and(|previous| previous.version.id != books.version.id);
+                    if version_changed {
+                        self.reset_bible_view();
+                    } else if let Some(book) = self.bible_book {
                         if !books.books.iter().any(|item| item.id == book) {
                             self.bible_book = None;
                             self.bible_chapter = None;
+                            self.chapter = None;
+                            self.chapter_request = None;
+                            self.bible_selection.clear();
                         }
                     }
                     self.books = Some(books);
                 }
                 ClientEvent::Chapter(chapter) => {
                     let requested = self.chapter_request;
-                    if requested.is_none() || requested == Some((chapter.book_id, chapter.chapter))
-                    {
+                    let book_known = self.books.as_ref().is_some_and(|books| {
+                        books.books.iter().any(|item| item.id == chapter.book_id)
+                    });
+                    // Only accept the answer to the chapter currently being
+                    // opened; stale replies from before a version change are
+                    // dropped.
+                    if book_known && requested == Some((chapter.book_id, chapter.chapter)) {
                         self.chapter_request = None;
                         let old = self
                             .chapter
@@ -331,8 +394,8 @@ impl RemoteApp {
                 } => {
                     if self.chapter_request == Some((book, chapter)) {
                         self.chapter_request = None;
+                        self.show_toast(message, true);
                     }
-                    self.show_toast(message, true);
                 }
                 ClientEvent::Error(error) => {
                     self.show_toast(error, true);
