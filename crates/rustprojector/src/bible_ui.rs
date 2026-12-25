@@ -27,6 +27,7 @@ impl App {
             format!("{version_name} · вибрано віршів: {selected_count}")
         };
 
+        let mut chosen_version = None;
         widgets::page_header(ui, "Біблія", &subtitle, |ui| {
             if widgets::icon_button_enabled(
                 ui,
@@ -60,7 +61,46 @@ impl App {
                 self.bible_catalog.open = true;
                 self.bible_catalog.ensure_loaded();
             }
+            if !self.bible_versions.is_empty() {
+                ui.add_space(4.0);
+                if widgets::icon_button(ui, icons::SETTINGS, "", ButtonKind::Secondary)
+                    .on_hover_text("Керування версіями Біблії")
+                    .clicked()
+                {
+                    self.selected_bible_version = self.bible_version_id;
+                    self.bible_confirm_delete = 0;
+                    self.show_bible_manager = true;
+                }
+                if widgets::icon_button(ui, icons::DOWNLOAD, "", ButtonKind::Secondary)
+                    .on_hover_text("Імпортувати файл .rpbible")
+                    .clicked()
+                {
+                    self.import_bible_dialog();
+                }
+                egui::ComboBox::from_id_salt("bible-version")
+                    .selected_text(version_name.clone())
+                    .width(280.0)
+                    .show_ui(ui, |ui| {
+                        for version in &self.bible_versions {
+                            if ui
+                                .selectable_value(
+                                    &mut self.bible_version_id,
+                                    version.id,
+                                    format!("{} ({})", version.name, version.abbreviation),
+                                )
+                                .changed()
+                            {
+                                chosen_version = Some(version.id);
+                                self.bible_extra_sessions.clear();
+                            }
+                        }
+                    });
+                ui.label(RichText::new("Версія").weak());
+            }
         });
+        if let Some(id) = chosen_version {
+            self.activate_bible_version(id);
+        }
 
         ui.add_space(ui_theme::SPACE_3);
 
@@ -100,52 +140,6 @@ impl App {
             });
             return;
         }
-
-        let mut chosen_version = None;
-        widgets::command_bar(ui, |ui| {
-            ui.label(RichText::new("Версія").weak());
-            egui::ComboBox::from_id_salt("bible-version")
-                .selected_text(version_name.clone())
-                .width(280.0)
-                .show_ui(ui, |ui| {
-                    for version in &self.bible_versions {
-                        if ui
-                            .selectable_value(
-                                &mut self.bible_version_id,
-                                version.id,
-                                format!("{} ({})", version.name, version.abbreviation),
-                            )
-                            .changed()
-                        {
-                            chosen_version = Some(version.id);
-                            self.bible_extra_sessions.clear();
-                        }
-                    }
-                });
-            if widgets::icon_button(ui, icons::DOWNLOAD, "Імпортувати...", ButtonKind::Secondary)
-                .on_hover_text("Імпортувати файл .rpbible")
-                .clicked()
-            {
-                self.import_bible_dialog();
-            }
-            if widgets::icon_button(
-                ui,
-                icons::SETTINGS,
-                "Керування версіями...",
-                ButtonKind::Secondary,
-            )
-            .clicked()
-            {
-                self.selected_bible_version = self.bible_version_id;
-                self.bible_confirm_delete = 0;
-                self.show_bible_manager = true;
-            }
-        });
-        if let Some(id) = chosen_version {
-            self.activate_bible_version(id);
-        }
-
-        ui.add_space(ui_theme::SPACE_2);
 
         let Some(session) = self.bible_session.as_ref() else {
             widgets::card(ui, |ui| {
