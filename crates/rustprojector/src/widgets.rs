@@ -171,6 +171,48 @@ pub fn button_enabled(ui: &mut Ui, label: &str, kind: ButtonKind, enabled: bool)
     styled_button(ui, None, label, kind, enabled)
 }
 
+fn label_width(ui: &Ui, label: &str, size: f32) -> f32 {
+    let font = FontId::proportional(size);
+    let color = ui.visuals().text_color();
+    ui.fonts(|fonts| fonts.layout_no_wrap(label.to_owned(), font, color).size().x)
+}
+
+/// Width that `icon_button` (or `button` when `icon` is `None`) will occupy,
+/// so rows of controls can be laid out without wrapping.
+pub fn button_width(ui: &Ui, icon: Option<Icon>, label: &str) -> f32 {
+    let pad_x = 12.0;
+    let icon_width = if icon.is_some() { 15.0 } else { 0.0 };
+    let gap = if icon.is_some() && !label.is_empty() {
+        7.0
+    } else {
+        0.0
+    };
+    let text_width = label_width(ui, label, ui_theme::BODY_SIZE);
+    let min_width = if icon.is_some() && label.is_empty() {
+        ui_theme::CONTROL_HEIGHT
+    } else {
+        0.0
+    };
+    (pad_x * 2.0 + icon_width + gap + text_width).max(min_width)
+}
+
+/// Width that `toggle_chip` will occupy with the given icon and label.
+pub fn toggle_chip_width(ui: &Ui, icon: Option<Icon>, label: &str) -> f32 {
+    let pad_x = 10.0;
+    let icon_width = if icon.is_some() { 14.0 } else { 0.0 };
+    let gap = if icon.is_some() && !label.is_empty() {
+        6.0
+    } else {
+        0.0
+    };
+    pad_x * 2.0 + icon_width + gap + label_width(ui, label, 13.0)
+}
+
+/// Width that `badge` will occupy with the given text.
+pub fn badge_width(ui: &Ui, text: &str) -> f32 {
+    (label_width(ui, text, 11.5) + 14.0).max(24.0)
+}
+
 /// A button with a Fluent icon before the label.
 pub fn icon_button(ui: &mut Ui, icon: Icon, label: &str, kind: ButtonKind) -> Response {
     styled_button(ui, Some(icon), label, kind, true)
@@ -209,13 +251,7 @@ fn styled_button(
     } else {
         0.0
     };
-    let pad_x = 12.0;
-    let width =
-        (pad_x * 2.0 + icon_width + gap + text_width).max(if icon.is_some() && label.is_empty() {
-            ui_theme::CONTROL_HEIGHT
-        } else {
-            0.0
-        });
+    let width = button_width(ui, icon, label);
     let height = ui_theme::CONTROL_HEIGHT;
     let sense = if enabled {
         Sense::click()

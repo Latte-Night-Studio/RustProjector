@@ -11,6 +11,91 @@ use rp_core::bible::{build_verse_and_caption, BibleHistory};
 use rp_core::import_export::{export_bible, import_bible};
 use rp_core::{BibleSession, ScheduleItem};
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SearchRowLayout {
+    fit_title: bool,
+    fit_find_label: bool,
+    fit_badge: bool,
+    field_width: f32,
+}
+
+/// Fits the search controls on one row. When the full row does not fit, the
+/// title moves into the field placeholder, «Знайти» collapses to its icon and
+/// the results badge is dropped if the field would become too narrow.
+fn search_row_layout(
+    content_width: f32,
+    title_width: f32,
+    find_full_width: f32,
+    find_icon_width: f32,
+    all_words_width: f32,
+    scope_width: f32,
+    badge_width: Option<f32>,
+) -> SearchRowLayout {
+    const GAP: f32 = 6.0;
+    const FIELD_WIDTH: f32 = 180.0;
+    // The field adds a clear button once it contains text.
+    const FIELD_GROWTH: f32 = 4.0;
+    const SLACK: f32 = 4.0;
+    // Search fields narrower than this render wider than asked (the inner
+    // text edit has a minimum width).
+    const MIN_FULL_FIELD: f32 = 150.0;
+    const MIN_COMPACT_FIELD: f32 = 140.0;
+    let full_chrome = title_width
+        + find_full_width
+        + all_words_width
+        + scope_width
+        + 4.0 * GAP
+        + badge_width.map(|w| GAP + w).unwrap_or(0.0);
+    let full_field = content_width - SLACK - full_chrome - FIELD_GROWTH;
+    if full_field >= MIN_FULL_FIELD {
+        return SearchRowLayout {
+            fit_title: true,
+            fit_find_label: true,
+            fit_badge: badge_width.is_some(),
+            field_width: full_field.min(FIELD_WIDTH),
+        };
+    }
+    let chips = find_icon_width + all_words_width + scope_width;
+    let field_with_badge =
+        badge_width.map(|w| content_width - SLACK - (chips + w) - 4.0 * GAP - FIELD_GROWTH);
+    match field_with_badge {
+        Some(width) if width >= MIN_COMPACT_FIELD => SearchRowLayout {
+            fit_title: false,
+            fit_find_label: false,
+            fit_badge: true,
+            field_width: width,
+        },
+        _ => SearchRowLayout {
+            fit_title: false,
+            fit_find_label: false,
+            fit_badge: false,
+            field_width: content_width - SLACK - chips - 3.0 * GAP - FIELD_GROWTH,
+        },
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SearchPopupGeometry {
+    anchor: egui::Pos2,
+    width: f32,
+    max_height: f32,
+}
+
+/// Places the results popup directly above the search bar, spanning the
+/// reading pane and never rising above the top of the verse card.
+fn search_popup_geometry(
+    right_rect: egui::Rect,
+    search_rect: egui::Rect,
+    verses_rect: egui::Rect,
+) -> SearchPopupGeometry {
+    let gap = ui_theme::SPACE_2;
+    SearchPopupGeometry {
+        anchor: egui::pos2(right_rect.right(), search_rect.top() - gap),
+        width: right_rect.width(),
+        max_height: (search_rect.top() - gap - verses_rect.top()).max(120.0),
+    }
+}
+
 impl App {
     pub fn bible_tab(&mut self, ui: &mut egui::Ui) {
         let version_name = self
@@ -21,14 +106,9 @@ impl App {
             .unwrap_or_else(|| "Біблію не завантажено".into());
         let selected_count = self.bible_selection.len();
         let has_selection = selected_count > 0;
-        let subtitle = if self.bible_versions.is_empty() {
-            "Не встановлено жодного перекладу".to_string()
-        } else {
-            format!("{version_name} · вибрано віршів: {selected_count}")
-        };
 
         let mut chosen_version = None;
-        widgets::page_header(ui, "Біблія", &subtitle, |ui| {
+        widgets::page_header(ui, "Біблія", "", |ui| {
             if widgets::icon_button_enabled(
                 ui,
                 icons::PLAY,
@@ -156,111 +236,191 @@ impl App {
         };
 
         let books = session.books.clone();
-        let current_book_name = books
-            .iter()
-            .find(|b| b.book_id == self.bible_book)
-            .map(|b| b.book.clone())
-            .unwrap_or_else(|| "—".into());
+        let book_id = self.bible_book;
+        let chapter = self.bible_chapter;
+        let verse_view = (self.bible_version_id, book_id, chapter);
+        let previous_view = self.bible_verse_view;
+        let reveal_verse = self.bible_reveal_verse.take();
+        // A search result brings its own verse into view, so only reset to the
+        // top when the passage was changed by picking a book or a chapter.
+        let reset_verse_scroll = reveal_verse.is_none() && previous_view != Some(verse_view);
+        let scroll_books = reveal_verse.is_some()
+            && previous_view.map(|(_, previous_book, _)| previous_book) != Some(book_id);
+        let scroll_chapters = reveal_verse.is_some()
+            && previous_view
+                .map(|(_, previous_book, previous_chapter)| (previous_book, previous_chapter))
+                != Some((book_id, chapter));
+        self.bible_verse_view = Some(verse_view);
         let max_chapter = books
             .iter()
-            .find(|b| b.book_id == self.bible_book)
+            .find(|b| b.book_id == book_id)
             .map(|b| b.chapter_count.max(1))
             .unwrap_or(1);
-        let chapter = self.bible_chapter;
-        let book_id = self.bible_book;
 
-        widgets::command_bar(ui, |ui| {
-            ui.label(RichText::new("Книга").weak());
-            egui::ComboBox::from_id_salt("bible-book")
-                .selected_text(current_book_name)
-                .width(200.0)
-                .show_ui(ui, |ui| {
-                    for book in &books {
-                        if ui
-                            .selectable_value(
-                                &mut self.bible_book,
-                                book.book_id,
-                                format!("{} (розд.: {})", book.book, book.chapter_count),
-                            )
-                            .clicked()
-                        {
-                            self.bible_chapter = 1;
-                        }
+        // Load the current chapter once per frame so the verse list, the
+        // "select chapter" action and search results all agree.
+        let (verses, verse_ids) = if let Some(session) = self.bible_session.as_mut() {
+            let verses = session.chapter(book_id, chapter);
+            (verses, session.preview_id_list.clone())
+        } else {
+            (Vec::new(), Vec::new())
+        };
+
+        let mut chosen_book = None;
+        let mut chosen_chapter = None;
+        let mut toggled_verse = None;
+        let mut select_chapter = false;
+        let mut clear_selection = false;
+        let mut run_search = false;
+
+        // Three columns: books, chapters and the reading pane. The reading
+        // pane is split vertically into controls, verses and search.
+        let area = ui.available_rect_before_wrap();
+        let gap = ui_theme::SPACE_3;
+        let wall = area.width();
+        let hall = area.height();
+        let books_width = (wall * 0.19).clamp(180.0, 230.0);
+        let chapters_width = (wall * 0.22).clamp(190.0, 280.0);
+        let books_rect = egui::Rect::from_min_size(area.min, egui::vec2(books_width, hall));
+        let chapters_rect = egui::Rect::from_min_size(
+            egui::pos2(books_rect.right() + gap, area.top()),
+            egui::vec2(chapters_width, hall),
+        );
+        let right_left = chapters_rect.right() + gap;
+        let right_rect = egui::Rect::from_min_max(
+            egui::pos2(right_left, area.top()),
+            egui::pos2(area.right().max(right_left), area.bottom()),
+        );
+        let controls_height = 48.0_f32.min(hall);
+        let controls_rect = egui::Rect::from_min_size(
+            right_rect.min,
+            egui::vec2(right_rect.width(), controls_height),
+        );
+        // The search bar is a single row; results open in a popup above it.
+        let search_height = 62.0_f32.min((hall - controls_height - 2.0 * gap).max(0.0));
+        let search_rect = egui::Rect::from_min_max(
+            egui::pos2(right_rect.left(), right_rect.bottom() - search_height),
+            right_rect.max,
+        );
+        let verses_rect = egui::Rect::from_min_max(
+            egui::pos2(right_rect.left(), controls_rect.bottom() + gap),
+            egui::pos2(right_rect.right(), search_rect.top() - gap),
+        );
+
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt("bible-books-pane")
+                .max_rect(books_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                widgets::card(ui, |ui| {
+                    ui.set_min_height(ui.available_height());
+                    widgets::section_header(ui, "Книги", &books.len().to_string());
+                    ui.add_space(ui_theme::SPACE_2);
+                    egui::ScrollArea::vertical()
+                        .id_salt("bible-books-list")
+                        .min_scrolled_height(0.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            for book in &books {
+                                let response = bible_book_row(ui, book, book.book_id == book_id);
+                                if book.book_id == book_id && scroll_books {
+                                    response.scroll_to_me(Some(egui::Align::Center));
+                                }
+                                if response.clicked() {
+                                    chosen_book = Some(book.book_id);
+                                }
+                            }
+                        });
+                });
+            },
+        );
+
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt("bible-chapters-pane")
+                .max_rect(chapters_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                widgets::card(ui, |ui| {
+                    ui.set_min_height(ui.available_height());
+                    widgets::section_header(ui, "Розділи", &max_chapter.to_string());
+                    ui.add_space(ui_theme::SPACE_2);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("bible-chapters-list", book_id))
+                        .min_scrolled_height(0.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for ch in 1..=max_chapter {
+                                    let response = ui.add_sized(
+                                        egui::vec2(36.0, ui_theme::CONTROL_HEIGHT_SM),
+                                        egui::SelectableLabel::new(
+                                            ch == chapter,
+                                            RichText::new(ch.to_string()).size(13.0),
+                                        ),
+                                    );
+                                    if ch == chapter && scroll_chapters {
+                                        response.scroll_to_me(Some(egui::Align::Center));
+                                    }
+                                    if response.clicked() {
+                                        chosen_chapter = Some(ch);
+                                    }
+                                }
+                            });
+                        });
+                });
+            },
+        );
+
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt("bible-controls-pane")
+                .max_rect(controls_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                widgets::command_bar(ui, |ui| {
+                    widgets::badge(ui, &format!("Вибрано: {selected_count}"));
+                    if widgets::button(ui, "Вибрати розділ", ButtonKind::Secondary)
+                        .on_hover_text("Вибрати всі вірші поточного розділу")
+                        .clicked()
+                    {
+                        select_chapter = true;
+                    }
+                    if widgets::button_enabled(ui, "Очистити", ButtonKind::Subtle, has_selection)
+                        .on_hover_text("Зняти виділення з усіх віршів")
+                        .clicked()
+                    {
+                        clear_selection = true;
                     }
                 });
-            ui.add_space(2.0);
-            if widgets::icon_action(
-                ui,
-                icons::CHEVRON_LEFT,
-                "Попередній розділ",
-                false,
-                self.bible_chapter > 1,
-            )
-            .clicked()
-            {
-                self.bible_chapter = (self.bible_chapter - 1).max(1);
-            }
-            ui.add(
-                egui::DragValue::new(&mut self.bible_chapter)
-                    .range(1..=max_chapter)
-                    .prefix("Розділ "),
-            );
-            if widgets::icon_action(
-                ui,
-                icons::CHEVRON_RIGHT,
-                "Наступний розділ",
-                false,
-                self.bible_chapter < max_chapter,
-            )
-            .clicked()
-            {
-                self.bible_chapter = (self.bible_chapter + 1).min(max_chapter);
-            }
-            ui.separator();
-            widgets::badge(ui, &format!("Вибрано: {}", self.bible_selection.len()));
-            if widgets::button(ui, "Вибрати розділ", ButtonKind::Secondary)
-                .on_hover_text("Вибрати всі вірші поточного розділу")
-                .clicked()
-            {
-                if let Some(session) = self.bible_session.as_mut() {
-                    let _ = session.chapter(self.bible_book, self.bible_chapter);
-                    self.bible_selection = session.preview_id_list.clone();
-                }
-            }
-            if widgets::button_enabled(
-                ui,
-                "Очистити",
-                ButtonKind::Subtle,
-                !self.bible_selection.is_empty(),
-            )
-            .on_hover_text("Зняти виділення з усіх віршів")
-            .clicked()
-            {
-                self.bible_selection.clear();
-            }
-        });
+            },
+        );
 
-        ui.add_space(ui_theme::SPACE_3);
-
-        ui.columns(2, |columns| {
-            widgets::card(&mut columns[0], |ui| {
-                ui.set_min_height(ui.available_height());
-                let (verses, ids) = if let Some(session) = self.bible_session.as_mut() {
-                    let verses = session.chapter(book_id, chapter);
-                    (verses, session.preview_id_list.clone())
-                } else {
-                    (Vec::new(), Vec::new())
-                };
-                widgets::section_header(
-                    ui,
-                    &format!("Розділ {chapter}"),
-                    &format!("{} віршів", verses.len()),
-                );
-                ui.add_space(ui_theme::SPACE_2);
-                egui::ScrollArea::vertical()
-                    .id_salt("bible-verses")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt("bible-verses-pane")
+                .max_rect(verses_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                widgets::card(ui, |ui| {
+                    ui.set_min_height(ui.available_height());
+                    widgets::section_header(
+                        ui,
+                        &format!("Розділ {chapter}"),
+                        &format!("{} віршів", verses.len()),
+                    );
+                    ui.add_space(ui_theme::SPACE_2);
+                    let mut verses_scroll = egui::ScrollArea::vertical()
+                        .id_salt("bible-verses")
+                        .min_scrolled_height(0.0)
+                        .auto_shrink([false, false]);
+                    if reset_verse_scroll {
+                        verses_scroll = verses_scroll.vertical_scroll_offset(0.0);
+                    }
+                    verses_scroll.show(ui, |ui| {
                         if verses.is_empty() {
                             widgets::empty_state(
                                 ui,
@@ -270,57 +430,107 @@ impl App {
                             );
                         }
                         for (index, verse) in verses.iter().enumerate() {
-                            let id = ids.get(index).cloned().unwrap_or_default();
+                            let id = verse_ids.get(index).cloned().unwrap_or_default();
                             let selected = self.bible_selection.contains(&id);
                             let response = ui.selectable_label(selected, verse);
+                            if reveal_verse.as_deref() == Some(id.as_str()) {
+                                response.scroll_to_me(Some(egui::Align::Center));
+                            }
                             if response.clicked() {
-                                toggle_selection(&mut self.bible_selection, id);
+                                toggled_verse = Some(id);
                             }
                         }
                     });
-            });
+                });
+            },
+        );
 
-            widgets::card(&mut columns[1], |ui| {
-                ui.set_min_height(ui.available_height());
-                let result_count = self.bible_results.len();
-                let search_meta = if result_count > 0 {
-                    format!("{result_count} результатів")
-                } else {
-                    String::new()
-                };
-                widgets::section_header(ui, "Пошук", &search_meta);
-                ui.add_space(ui_theme::SPACE_2);
-                let mut add_id: Option<String> = None;
-                egui::ScrollArea::vertical()
-                    .id_salt("bible-search-scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let response = widgets::search_field(
-                        ui,
-                        &mut self.bible_search,
-                        "слово або фраза",
-                        260.0,
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt("bible-search-pane")
+                .max_rect(search_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                widgets::command_bar(ui, |ui| {
+                    let result_count = self.bible_results.len();
+                    let badge_text =
+                        (result_count > 0).then(|| format!("{result_count} результатів"));
+                    let visuals = ui.style().visuals.clone();
+                    let gap = 6.0;
+                    let content_width = ui.available_width();
+                    let title = "Пошук";
+                    let title_width = ui.fonts(|fonts| {
+                        fonts
+                            .layout_no_wrap(
+                                title.to_owned(),
+                                egui::FontId::proportional(ui_theme::SECTION_TITLE_SIZE),
+                                visuals.text_color(),
+                            )
+                            .size()
+                            .x
+                    });
+                    let find_label = "Знайти";
+                    let find_full_width =
+                        widgets::button_width(ui, Some(icons::SEARCH), find_label);
+                    let find_icon_width = widgets::button_width(ui, Some(icons::SEARCH), "");
+                    let all_words_label = "Усі слова";
+                    let scope_label = "Лише поточний розділ";
+                    let all_words_width = widgets::toggle_chip_width(ui, None, all_words_label);
+                    let scope_width = widgets::toggle_chip_width(ui, None, scope_label);
+                    let badge_width = badge_text
+                        .as_deref()
+                        .map(|text| widgets::badge_width(ui, text));
+                    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                    let layout = search_row_layout(
+                        content_width,
+                        title_width,
+                        find_full_width,
+                        find_icon_width,
+                        all_words_width,
+                        scope_width,
+                        badge_width,
                     );
-                    let search = widgets::icon_button(
+                    let SearchRowLayout {
+                        fit_title,
+                        fit_find_label,
+                        fit_badge,
+                        field_width,
+                    } = layout;
+                    if fit_title {
+                        ui.label(
+                            RichText::new(title)
+                                .size(ui_theme::SECTION_TITLE_SIZE)
+                                .strong()
+                                .color(visuals.text_color()),
+                        );
+                    }
+                    let hint = if fit_title {
+                        "слово або фраза"
+                    } else {
+                        "Пошук..."
+                    };
+                    let response =
+                        widgets::search_field(ui, &mut self.bible_search, hint, field_width);
+                    let find = widgets::icon_button(
                         ui,
                         icons::SEARCH,
-                        "Знайти",
+                        if fit_find_label { find_label } else { "" },
                         ButtonKind::Secondary,
-                    )
-                    .clicked()
-                        || (response.lost_focus()
-                            && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                    if search {
-                        self.run_bible_search();
+                    );
+                    let find = if fit_find_label {
+                        find
+                    } else {
+                        find.on_hover_text("Знайти")
+                    };
+                    if find.clicked()
+                        || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    {
+                        run_search = true;
                     }
-                });
-                ui.add_space(ui_theme::SPACE_1);
-                ui.horizontal(|ui| {
                     if widgets::toggle_chip(
                         ui,
                         None,
-                        "Усі слова",
+                        all_words_label,
                         self.bible_all_words,
                         true,
                         "Шукати всі слова в будь-якому порядку",
@@ -332,7 +542,7 @@ impl App {
                     if widgets::toggle_chip(
                         ui,
                         None,
-                        "Лише поточний розділ",
+                        scope_label,
                         self.bible_scope_current,
                         true,
                         "Обмежити пошук поточним розділом",
@@ -341,52 +551,183 @@ impl App {
                     {
                         self.bible_scope_current = !self.bible_scope_current;
                     }
-                });
-                ui.add_space(ui_theme::SPACE_1);
-                ui.separator();
-                ui.add_space(ui_theme::SPACE_1);
-
-                if self.bible_results.is_empty() {
-                    let query = self.bible_search.trim();
-                    if query.is_empty() {
-                        widgets::empty_state(
-                            ui,
-                            icons::SEARCH,
-                            "Пошук по Біблії",
-                            "Введіть слово або фразу та натисніть «Знайти». Натисніть на результат, щоб додати вірш до вибраного.",
-                        );
-                    } else {
-                        widgets::empty_state(
-                            ui,
-                            icons::SEARCH,
-                            "Нічого не знайдено",
-                            "Спробуйте змінити запит або вимкнути обмеження пошуку.",
-                        );
-                    }
-                }
-                for result in &self.bible_results {
-                    let label = format!(
-                        "{} {}:{}  {}",
-                        result.book, result.chapter, result.verse, result.verse_text
-                    );
-                    if ui.selectable_label(false, label).clicked() {
-                        add_id = Some(result.verse_id.clone());
-                    }
-                }
-                    });
-                if let Some(id) = add_id {
-                    if let Some(session) = self.bible_session.as_ref() {
-                        if let Some((book, chapter, _)) = session.verse_ref(&id) {
-                            if let Some(book_row) = session.books.iter().find(|b| b.book == book) {
-                                self.bible_book = book_row.book_id;
-                            }
-                            self.bible_chapter = chapter;
+                    if fit_badge {
+                        if let Some(text) = &badge_text {
+                            widgets::badge(ui, text);
                         }
                     }
-                    toggle_selection(&mut self.bible_selection, id);
-                }
+                });
+            },
+        );
+
+        let searched_this_frame = run_search;
+        if run_search {
+            self.run_bible_search();
+            self.bible_search_open = !self.bible_search.trim().is_empty();
+        }
+        if let Some(book) = chosen_book {
+            if self.bible_book != book {
+                self.bible_book = book;
+                self.bible_chapter = 1;
+            }
+        }
+        if let Some(chapter) = chosen_chapter {
+            let max = self
+                .bible_session
+                .as_ref()
+                .and_then(|session| session.books.iter().find(|b| b.book_id == self.bible_book))
+                .map(|b| b.chapter_count.max(1))
+                .unwrap_or(1);
+            self.bible_chapter = chapter.clamp(1, max);
+        }
+        if select_chapter {
+            self.bible_selection = verse_ids.clone();
+        }
+        if let Some(id) = toggled_verse {
+            toggle_selection(&mut self.bible_selection, id);
+        }
+        if clear_selection {
+            self.bible_selection.clear();
+        }
+
+        // Results float in a popup right above the low search bar, so the
+        // verse list keeps its height the rest of the time. Picking a result
+        // jumps to its verse, selects it and closes the popup again.
+        if self.bible_search_open && self.bible_search.trim().is_empty() {
+            self.bible_search_open = false;
+        }
+        if self.bible_search_open {
+            let visuals = ui.style().visuals.clone();
+            let geometry = search_popup_geometry(right_rect, search_rect, verses_rect);
+            let mut close_popup = false;
+            let mut popup_pick: Option<String> = None;
+            let content_budget = (geometry.max_height - 26.0).max(60.0);
+            let area = egui::Area::new(egui::Id::new("bible-search-results-popup"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(geometry.anchor)
+                .pivot(egui::Align2::RIGHT_BOTTOM)
+                .movable(false)
+                .constrain(true)
+                .show(ui.ctx(), |ui| {
+                    let inner_width = (geometry.width - 26.0).max(160.0);
+                    egui::Frame::popup(ui.style())
+                        .inner_margin(egui::Margin::same(12))
+                        .show(ui, |ui| {
+                            // An explicit content area keeps the list from
+                            // shrinking to the popup size cached on the
+                            // previous frame (for example after a resize).
+                            let content_rect = egui::Rect::from_min_size(
+                                ui.cursor().min,
+                                egui::vec2(inner_width, content_budget),
+                            );
+                            ui.scope_builder(
+                                egui::UiBuilder::new()
+                                    .id_salt("bible-search-results-content")
+                                    .max_rect(content_rect)
+                                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                                |ui| {
+                                    ui.set_min_width(inner_width);
+                                    ui.set_max_width(inner_width);
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new("Результати пошуку")
+                                                .size(ui_theme::SECTION_TITLE_SIZE)
+                                                .strong()
+                                                .color(visuals.text_color()),
+                                        );
+                                        widgets::badge(ui, &self.bible_results.len().to_string());
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if widgets::icon_button(
+                                                    ui,
+                                                    icons::CLOSE,
+                                                    "",
+                                                    ButtonKind::Subtle,
+                                                )
+                                                .on_hover_text("Закрити результати (Esc)")
+                                                .clicked()
+                                                {
+                                                    close_popup = true;
+                                                }
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(ui_theme::SPACE_1);
+                                    ui.separator();
+                                    ui.add_space(ui_theme::SPACE_1);
+                                    if self.bible_results.is_empty() {
+                                        ui.label(
+                                            RichText::new(
+                                                "Нічого не знайдено — спробуйте змінити запит",
+                                            )
+                                            .size(ui_theme::CAPTION_SIZE)
+                                            .color(visuals.weak_text_color()),
+                                        );
+                                    } else {
+                                        // Header (32 px) plus spacing and separator.
+                                        let chrome = ui_theme::CONTROL_HEIGHT
+                                            + ui_theme::SPACE_1 * 2.0
+                                            + 1.0;
+                                        let list_height = (content_budget - chrome).max(24.0);
+                                        let mut results_scroll = egui::ScrollArea::vertical()
+                                            .id_salt("bible-search-results-list")
+                                            .max_height(list_height)
+                                            .min_scrolled_height(0.0)
+                                            .auto_shrink([false, true]);
+                                        if searched_this_frame {
+                                            results_scroll =
+                                                results_scroll.vertical_scroll_offset(0.0);
+                                        }
+                                        results_scroll.show(ui, |ui| {
+                                            for result in &self.bible_results {
+                                                let label = format!(
+                                                    "{} {}:{}  {}",
+                                                    result.book,
+                                                    result.chapter,
+                                                    result.verse,
+                                                    result.verse_text
+                                                );
+                                                if ui.selectable_label(false, label).clicked() {
+                                                    popup_pick = Some(result.verse_id.clone());
+                                                }
+                                            }
+                                        });
+                                    }
+                                },
+                            );
+                        });
+                });
+            let popup_rect = area.response.rect;
+            let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            let clicked_outside = ui.input(|i| {
+                i.pointer.any_click()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|pos| !popup_rect.contains(pos) && !search_rect.contains(pos))
             });
-        });
+            if let Some(id) = popup_pick {
+                if let Some(session) = self.bible_session.as_ref() {
+                    if let Some((book, chapter, _)) = session.verse_ref(&id) {
+                        if let Some(book_row) = session.books.iter().find(|b| b.book == book) {
+                            self.bible_book = book_row.book_id;
+                        }
+                        self.bible_chapter = chapter;
+                    }
+                }
+                self.bible_reveal_verse = Some(id.clone());
+                toggle_selection(&mut self.bible_selection, id);
+                close_popup = true;
+            }
+            if close_popup || escaped || clicked_outside {
+                self.bible_search_open = false;
+            }
+            if searched_this_frame {
+                // The popup may have grown or shrunk with the new result list;
+                // repaint once so it settles at its new height.
+                ui.ctx().request_repaint();
+            }
+        }
     }
 
     fn run_bible_search(&mut self) {
@@ -1394,6 +1735,60 @@ impl App {
     }
 }
 
+/// A full-width selectable book row that wraps long book names instead of
+/// clipping them in the narrow navigation column.
+fn bible_book_row(
+    ui: &mut egui::Ui,
+    book: &rp_core::bible::BibleBook,
+    selected: bool,
+) -> egui::Response {
+    let visuals = ui.style().visuals.clone();
+    let width = ui.available_width();
+    let font = egui::FontId::proportional(ui_theme::BODY_SIZE);
+    let wrap_width = (width - 24.0).max(48.0);
+    let galley =
+        ui.fonts(|fonts| fonts.layout(book.book.clone(), font, visuals.text_color(), wrap_width));
+    let text_height = galley.size().y;
+    let height = (text_height + 16.0).max(36.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("bible-book-row", book.book_id)),
+        egui::Sense::click(),
+    );
+    let fill = if selected {
+        ui_theme::sidebar_selected(&visuals)
+    } else if response.hovered() {
+        ui_theme::sidebar_hover(&visuals)
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    if fill != egui::Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(ui_theme::RADIUS_MD), fill);
+    }
+    if selected {
+        ui.painter().rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(rect.left(), rect.top() + 7.0),
+                egui::vec2(3.0, (rect.height() - 14.0).max(4.0)),
+            ),
+            egui::CornerRadius::same(2),
+            ui_theme::accent(&visuals),
+        );
+    }
+    ui.painter().galley(
+        egui::pos2(rect.left() + 12.0, rect.center().y - text_height / 2.0),
+        galley,
+        visuals.text_color(),
+    );
+    if response.hovered() {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
 fn toggle_selection(selection: &mut Vec<String>, id: String) {
     if id.trim().is_empty() {
         return;
@@ -1402,5 +1797,98 @@ fn toggle_selection(selection: &mut Vec<String>, id: String) {
         selection.remove(position);
     } else {
         selection.push(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TITLE: f32 = 42.0;
+    const FIND_FULL: f32 = 104.0;
+    const FIND_ICON: f32 = 47.0;
+    const ALL_WORDS: f32 = 77.0;
+    const SCOPE: f32 = 142.0;
+    const BADGE: f32 = 104.0;
+
+    fn layout(content_width: f32, badge_width: Option<f32>) -> SearchRowLayout {
+        search_row_layout(
+            content_width,
+            TITLE,
+            FIND_FULL,
+            FIND_ICON,
+            ALL_WORDS,
+            SCOPE,
+            badge_width,
+        )
+    }
+
+    #[test]
+    fn search_row_uses_full_controls_when_they_fit() {
+        let wide = layout(684.0, Some(BADGE));
+        assert!(wide.fit_title);
+        assert!(wide.fit_find_label);
+        assert!(wide.fit_badge);
+        assert!((wide.field_width - 177.0).abs() < 0.01);
+
+        // The field never grows past its capped width.
+        let wider = layout(760.0, Some(BADGE));
+        assert!((wider.field_width - 180.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn search_row_compacts_and_keeps_badge_while_field_is_readable() {
+        let compact = layout(550.0, Some(BADGE));
+        assert!(!compact.fit_title);
+        assert!(!compact.fit_find_label);
+        assert!(compact.fit_badge);
+        assert!((compact.field_width - 148.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn search_row_drops_badge_before_squeezing_field_too_far() {
+        let narrow = layout(483.0, Some(BADGE));
+        assert!(!narrow.fit_title);
+        assert!(!narrow.fit_find_label);
+        assert!(!narrow.fit_badge);
+        assert!((narrow.field_width - 191.0).abs() < 0.01);
+        assert!(narrow.field_width >= 140.0);
+    }
+
+    #[test]
+    fn search_row_without_results_can_keep_title_on_medium_width() {
+        let medium = layout(550.0, None);
+        assert!(medium.fit_title);
+        assert!(medium.fit_find_label);
+        assert!(!medium.fit_badge);
+        assert!((medium.field_width - 153.0).abs() < 0.01);
+
+        let compact = layout(500.0, None);
+        assert!(!compact.fit_title);
+        assert!(!compact.fit_find_label);
+        assert!(!compact.fit_badge);
+        assert!((compact.field_width - 208.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn search_popup_sits_above_bar_and_stays_inside_pane() {
+        let right = egui::Rect::from_min_max(egui::pos2(423.0, 241.0), egui::pos2(932.0, 541.0));
+        let search = egui::Rect::from_min_max(egui::pos2(423.0, 479.0), egui::pos2(932.0, 541.0));
+        let verses = egui::Rect::from_min_max(egui::pos2(423.0, 241.0), egui::pos2(932.0, 471.0));
+        let geometry = search_popup_geometry(right, search, verses);
+        assert_eq!(geometry.anchor, egui::pos2(932.0, 471.0));
+        assert!((geometry.width - 509.0).abs() < 0.01);
+        assert!((geometry.max_height - 230.0).abs() < 0.01);
+        assert!(geometry.max_height <= search.top() - verses.top() - ui_theme::SPACE_2 + 0.01);
+    }
+
+    #[test]
+    fn search_popup_keeps_minimum_height_in_tight_layout() {
+        let right = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(400.0, 200.0));
+        let search = egui::Rect::from_min_max(egui::pos2(0.0, 160.0), egui::pos2(400.0, 200.0));
+        let verses = egui::Rect::from_min_max(egui::pos2(0.0, 40.0), egui::pos2(400.0, 152.0));
+        let geometry = search_popup_geometry(right, search, verses);
+        assert_eq!(geometry.anchor, egui::pos2(400.0, 152.0));
+        assert_eq!(geometry.max_height, 120.0);
     }
 }

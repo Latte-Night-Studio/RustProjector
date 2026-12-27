@@ -128,11 +128,17 @@ pub struct App {
     pub bible_session: Option<BibleSession>,
     pub bible_book: i32,
     pub bible_chapter: i32,
+    /// (version id, book id, chapter) for which the verse list was last shown.
+    pub bible_verse_view: Option<(i64, i32, i32)>,
+    /// Verse to scroll into view on the next frame (after picking a search result).
+    pub bible_reveal_verse: Option<String>,
     pub bible_selection: Vec<String>,
     pub bible_search: String,
     pub bible_all_words: bool,
     pub bible_scope_current: bool,
     pub bible_results: Vec<BibleSearch>,
+    /// Whether the floating search-results popup is shown above the search bar.
+    pub bible_search_open: bool,
     pub bible_extra_sessions: std::collections::HashMap<i64, BibleSession>,
     pub show_bible_manager: bool,
     pub selected_bible_version: i64,
@@ -233,11 +239,14 @@ impl App {
             bible_session: None,
             bible_book: 0,
             bible_chapter: 1,
+            bible_verse_view: None,
+            bible_reveal_verse: None,
             bible_selection: Vec::new(),
             bible_search: String::new(),
             bible_all_words: false,
             bible_scope_current: false,
             bible_results: Vec::new(),
+            bible_search_open: false,
             bible_extra_sessions: std::collections::HashMap::new(),
             show_bible_manager: false,
             selected_bible_version: 0,
@@ -476,6 +485,7 @@ impl App {
                 self.bible_chapter = 1;
                 self.bible_selection.clear();
                 self.bible_results.clear();
+                self.bible_search_open = false;
                 self.bible_session = Some(session);
             }
             Ok(None) => self.bible_session = None,
@@ -735,158 +745,171 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(12, 6)),
             )
             .show(ctx, |ui| {
-                egui::menu::bar(ui, |ui| {
-                    ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
-                    let style = ui.style_mut();
-                    style.visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-                    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
-                    style.visuals.widgets.hovered.weak_bg_fill = ui_theme::sidebar_hover(&visuals);
-                    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
-                    style.visuals.widgets.active.weak_bg_fill = ui_theme::sidebar_hover(&visuals);
-                    style.visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
-                    style.visuals.widgets.open.weak_bg_fill = ui_theme::sidebar_selected(&visuals);
-                    style.visuals.widgets.open.bg_stroke = egui::Stroke::NONE;
+                // Menus, tabs and global actions share a single row so the
+                // header stays compact on short windows.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let settings = widgets::header_icon_button(
+                        ui,
+                        icons::SETTINGS,
+                        "Налаштування (Ctrl+,)",
+                        self.tab == Tab::Settings,
+                        None,
+                    );
+                    if settings.clicked() {
+                        self.tab = Tab::Settings;
+                    }
 
-                    ui.menu_button("Файл", |ui| {
-                        ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.set_min_width(280.0);
-                        if ui
-                            .add(egui::Button::new("Імпортувати збірник…").shortcut_text("Ctrl+O"))
-                            .clicked()
-                        {
-                            ui.close_menu();
-                            self.import_songbook_dialog();
-                        }
-                        if ui
-                            .add_enabled(
-                                self.songbook_filter > 0,
-                                egui::Button::new("Експортувати вибраний збірник…")
-                                    .shortcut_text("Ctrl+Shift+O"),
-                            )
-                            .on_disabled_hover_text(
-                                "Виберіть збірник у вкладці «Пісні», щоб експортувати його",
-                            )
-                            .clicked()
-                        {
-                            ui.close_menu();
-                            self.export_songbook_dialog(self.songbook_filter);
-                        }
-                        ui.separator();
-                        if ui.button("Імпортувати Біблію…").clicked() {
-                            ui.close_menu();
-                            self.import_bible_dialog();
-                        }
-                        if ui.button("Каталог перекладів Біблії…").clicked()
-                        {
-                            ui.close_menu();
-                            self.bible_catalog.open = true;
-                            self.bible_catalog.ensure_loaded();
-                        }
-                        ui.separator();
-                        if ui.button("Імпортувати теми…").clicked() {
-                            ui.close_menu();
-                            self.import_themes_dialog();
-                        }
-                        if ui.button("Експортувати всі теми…").clicked() {
-                            ui.close_menu();
-                            self.export_themes_dialog();
-                        }
-                        ui.separator();
-                        if ui.button("Відкрити розклад…").clicked() {
-                            ui.close_menu();
-                            self.open_schedule_dialog();
-                        }
-                        if ui.button("Зберегти розклад…").clicked() {
-                            ui.close_menu();
-                            self.save_schedule_dialog();
-                        }
-                        ui.separator();
-                        if ui
-                            .add(egui::Button::new("Вихід").shortcut_text("Ctrl+Q"))
-                            .clicked()
-                        {
-                            ctx.send_viewport_cmd(ViewportCommand::Close);
-                        }
-                    });
-                    ui.menu_button("Довідка", |ui| {
-                        ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.set_min_width(250.0);
-                        if ui
-                            .add(egui::Button::new("Про RustProjector").shortcut_text("F1"))
-                            .clicked()
-                        {
-                            self.about_open = true;
-                            ui.close_menu();
-                        }
-                        if ui.button("Сторінка проєкту на GitHub").clicked() {
-                            ui.close_menu();
-                            widgets::open_external(
-                                "https://github.com/Latte-Night-Studio/RustProjector",
-                            );
-                        }
-                    });
+                    let update_hint = match &self.update.info {
+                        Some(info) => format!(
+                            "Доступне оновлення v{} — відкрити «Оновлення»",
+                            info.version
+                        ),
+                        None => "Оновлення — відкрити «Налаштування → Оновлення»".to_owned(),
+                    };
+                    let update_badge = if self.update.info.is_some() {
+                        Some(accent)
+                    } else {
+                        None
+                    };
+                    let update = widgets::header_icon_button(
+                        ui,
+                        icons::UPDATE,
+                        &update_hint,
+                        self.tab == Tab::Settings && self.settings_page == SettingsPage::Updates,
+                        update_badge,
+                    );
+                    if update.clicked() {
+                        self.tab = Tab::Settings;
+                        self.settings_page = SettingsPage::Updates;
+                    }
+                    if self.update.checking {
+                        ui.add(egui::Spinner::new().size(13.0));
+                    }
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let settings = widgets::header_icon_button(
-                            ui,
-                            icons::SETTINGS,
-                            "Налаштування (Ctrl+,)",
-                            self.tab == Tab::Settings,
-                            None,
-                        );
-                        if settings.clicked() {
-                            self.tab = Tab::Settings;
-                        }
+                    let remote_hint = if self.remote.is_running() {
+                        "Пульт увімкнено. Натисніть, щоб показати адресу та код для телефона."
+                    } else {
+                        "Керування проєкцією з Android або iPhone."
+                    };
+                    let remote = widgets::remote_chip(
+                        ui,
+                        self.remote.is_running(),
+                        self.remote.client_count,
+                        remote_hint,
+                    );
+                    if remote.clicked() {
+                        self.remote_open = true;
+                    }
 
-                        let update_hint = match &self.update.info {
-                            Some(info) => format!(
-                                "Доступне оновлення v{} — відкрити «Оновлення»",
-                                info.version
-                            ),
-                            None => "Оновлення — відкрити «Налаштування → Оновлення»".to_owned(),
-                        };
-                        let update_badge = if self.update.info.is_some() {
-                            Some(accent)
-                        } else {
-                            None
-                        };
-                        let update = widgets::header_icon_button(
-                            ui,
-                            icons::UPDATE,
-                            &update_hint,
-                            self.tab == Tab::Settings
-                                && self.settings_page == SettingsPage::Updates,
-                            update_badge,
-                        );
-                        if update.clicked() {
-                            self.tab = Tab::Settings;
-                            self.settings_page = SettingsPage::Updates;
-                        }
-                        if self.update.checking {
-                            ui.add(egui::Spinner::new().size(13.0));
-                        }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.scope(|ui| {
+                            ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
+                            let style = ui.style_mut();
+                            style.visuals.widgets.inactive.weak_bg_fill =
+                                egui::Color32::TRANSPARENT;
+                            style.visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                            style.visuals.widgets.hovered.weak_bg_fill =
+                                ui_theme::sidebar_hover(&visuals);
+                            style.visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+                            style.visuals.widgets.active.weak_bg_fill =
+                                ui_theme::sidebar_hover(&visuals);
+                            style.visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
+                            style.visuals.widgets.open.weak_bg_fill =
+                                ui_theme::sidebar_selected(&visuals);
+                            style.visuals.widgets.open.bg_stroke = egui::Stroke::NONE;
 
-                        let remote_hint = if self.remote.is_running() {
-                            "Пульт увімкнено. Натисніть, щоб показати адресу та код для телефона."
-                        } else {
-                            "Керування проєкцією з Android або iPhone."
-                        };
-                        let remote = widgets::remote_chip(
-                            ui,
-                            self.remote.is_running(),
-                            self.remote.client_count,
-                            remote_hint,
-                        );
-                        if remote.clicked() {
-                            self.remote_open = true;
-                        }
+                            ui.menu_button("Файл", |ui| {
+                                ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.set_min_width(280.0);
+                                if ui
+                                    .add(
+                                        egui::Button::new("Імпортувати збірник…")
+                                            .shortcut_text("Ctrl+O"),
+                                    )
+                                    .clicked()
+                                {
+                                    ui.close_menu();
+                                    self.import_songbook_dialog();
+                                }
+                                if ui
+                                    .add_enabled(
+                                        self.songbook_filter > 0,
+                                        egui::Button::new("Експортувати вибраний збірник…")
+                                            .shortcut_text("Ctrl+Shift+O"),
+                                    )
+                                    .on_disabled_hover_text(
+                                        "Виберіть збірник у вкладці «Пісні», щоб експортувати його",
+                                    )
+                                    .clicked()
+                                {
+                                    ui.close_menu();
+                                    self.export_songbook_dialog(self.songbook_filter);
+                                }
+                                ui.separator();
+                                if ui.button("Імпортувати Біблію…").clicked() {
+                                    ui.close_menu();
+                                    self.import_bible_dialog();
+                                }
+                                if ui.button("Каталог перекладів Біблії…").clicked()
+                                {
+                                    ui.close_menu();
+                                    self.bible_catalog.open = true;
+                                    self.bible_catalog.ensure_loaded();
+                                }
+                                ui.separator();
+                                if ui.button("Імпортувати теми…").clicked() {
+                                    ui.close_menu();
+                                    self.import_themes_dialog();
+                                }
+                                if ui.button("Експортувати всі теми…").clicked()
+                                {
+                                    ui.close_menu();
+                                    self.export_themes_dialog();
+                                }
+                                ui.separator();
+                                if ui.button("Відкрити розклад…").clicked() {
+                                    ui.close_menu();
+                                    self.open_schedule_dialog();
+                                }
+                                if ui.button("Зберегти розклад…").clicked() {
+                                    ui.close_menu();
+                                    self.save_schedule_dialog();
+                                }
+                                ui.separator();
+                                if ui
+                                    .add(egui::Button::new("Вихід").shortcut_text("Ctrl+Q"))
+                                    .clicked()
+                                {
+                                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                                }
+                            });
+                            ui.menu_button("Довідка", |ui| {
+                                ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.set_min_width(250.0);
+                                if ui
+                                    .add(egui::Button::new("Про RustProjector").shortcut_text("F1"))
+                                    .clicked()
+                                {
+                                    self.about_open = true;
+                                    ui.close_menu();
+                                }
+                                if ui.button("Сторінка проєкту на GitHub").clicked()
+                                {
+                                    ui.close_menu();
+                                    widgets::open_external(
+                                        "https://github.com/Latte-Night-Studio/RustProjector",
+                                    );
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                        self.tab_strip(ui);
                     });
                 });
-                ui.add_space(4.0);
-                self.tab_strip(ui);
                 let rect = ui.max_rect();
                 ui.painter().hline(
                     egui::Rangef::new(rect.left() - 12.0, rect.right() + 12.0),
@@ -1627,6 +1650,9 @@ impl eframe::App for App {
                 Tab::Schedule => self.schedule_tab(ui),
                 Tab::Settings => self.settings_tab(ui),
             });
+        if self.tab != Tab::Bible {
+            self.bible_search_open = false;
+        }
 
         self.songbook_window(ctx);
         self.song_editor_window(ctx);
