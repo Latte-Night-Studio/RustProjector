@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "rp-core"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "base64",
  "image",
@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "rp-remote"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "dirs",
  "eframe",
@@ -2559,7 +2559,7 @@ dependencies = [
 
 [[package]]
 name = "rp-remote-proto"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "serde",
  "serde_json",
@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "rustprojector"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
  "anyhow",
  "base64",

@@ -163,7 +163,58 @@ fn dark_visuals() -> Visuals {
     visuals
 }
 
+fn system_font_candidates() -> &'static [&'static str] {
+    #[cfg(target_os = "android")]
+    {
+        &[
+            "/system/fonts/Roboto-Regular.ttf",
+            "/system/fonts/Roboto.ttf",
+            "/system/fonts/NotoSans-Regular.ttf",
+            "/system/fonts/DroidSans.ttf",
+        ]
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        &[
+            "C:\\Windows\\Fonts\\segoeui.ttf",
+            "C:\\Windows\\Fonts\\arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+        ]
+    }
+}
+
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    for candidate in system_font_candidates() {
+        if let Ok(data) = std::fs::read(candidate) {
+            let name = "system-proportional".to_string();
+            fonts.font_data.insert(
+                name.clone(),
+                std::sync::Arc::new(egui::FontData::from_owned(data)),
+            );
+            fonts
+                .families
+                .entry(FontFamily::Proportional)
+                .or_default()
+                .insert(0, name);
+            break;
+        }
+    }
+    // Ubuntu-Light has no arrow glyphs (← and →), which used to show up as
+    // empty squares in the remote-control buttons.  Hack contains them, so
+    // add it as a fallback in the proportional family too.
+    if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
+        if !family.iter().any(|name| name == "Hack") {
+            family.push("Hack".to_owned());
+        }
+    }
+    ctx.set_fonts(fonts);
+}
+
 pub fn apply(ctx: &egui::Context) {
+    install_fonts(ctx);
     ctx.set_theme(egui::ThemePreference::System);
     ctx.all_styles_mut(base_style);
     ctx.set_visuals_of(Theme::Light, light_visuals());
