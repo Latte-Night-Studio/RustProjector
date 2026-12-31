@@ -545,17 +545,7 @@ fn settings_path() -> Option<PathBuf> {
     {
         crate::android_data_dir().map(|dir| dir.join("connection.json"))
     }
-    #[cfg(target_os = "ios")]
-    {
-        std::env::var_os("HOME").map(|home| {
-            PathBuf::from(home)
-                .join("Library")
-                .join("Application Support")
-                .join("RustProjectorRemote")
-                .join("connection.json")
-        })
-    }
-    #[cfg(all(not(target_os = "android"), not(target_os = "ios")))]
+    #[cfg(not(target_os = "android"))]
     {
         dirs::config_dir().map(|dir| dir.join("RustProjectorRemote").join("connection.json"))
     }

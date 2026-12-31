@@ -168,7 +168,6 @@ pub struct App {
 
     pub presentation: Presentation,
     pub projector_open: bool,
-    pub projector_fullscreen: bool,
     pub last_video: Option<(String, usize, String)>,
     pub images: ImageCache,
     pub monitors: Vec<(i32, i32, i32, i32)>,
@@ -270,7 +269,6 @@ impl App {
             theme_section: ThemeSection::Bible,
             presentation: Presentation::default(),
             projector_open: false,
-            projector_fullscreen: true,
             last_video: None,
             images: ImageCache::default(),
             monitors: widgets::monitor_rects(),
@@ -790,7 +788,7 @@ impl App {
                     let remote_hint = if self.remote.is_running() {
                         "Пульт увімкнено. Натисніть, щоб показати адресу та код для телефона."
                     } else {
-                        "Керування проєкцією з Android або iPhone."
+                        "Керування проєкцією з Android."
                     };
                     let remote = widgets::remote_chip(
                         ui,
@@ -1004,17 +1002,22 @@ impl App {
                         ui,
                         Some(icons::FULLSCREEN),
                         "На весь екран",
-                        self.projector_fullscreen,
+                        self.settings.general.projector_fullscreen,
                         true,
                         "Розгорнути вікно проєкції на весь екран",
                     )
                     .clicked()
                     {
-                        self.projector_fullscreen = !self.projector_fullscreen;
+                        self.settings.general.projector_fullscreen =
+                            !self.settings.general.projector_fullscreen;
+                        let fullscreen = self.settings.general.projector_fullscreen;
                         ctx.send_viewport_cmd_to(
                             ViewportId::from_hash_of("rustprojector-projector"),
-                            ViewportCommand::Fullscreen(self.projector_fullscreen),
+                            ViewportCommand::Fullscreen(fullscreen),
                         );
+                        if let Err(err) = self.settings.save(&self.db) {
+                            self.set_error("Не вдалося зберегти налаштування", err);
+                        }
                     }
                     if widgets::toggle_chip(
                         ui,
@@ -1438,7 +1441,7 @@ impl App {
         if let Some((x, y, _, _)) = monitor {
             builder = builder.with_position(egui::pos2(x as f32, y as f32));
         }
-        if self.projector_fullscreen {
+        if self.settings.general.projector_fullscreen {
             builder = builder.with_fullscreen(true);
         }
         if self.settings.general.display_is_on_top {

@@ -4,7 +4,7 @@
 //! The desktop application runs a small HTTP server on the local network.  The
 //! phone polls [`RemoteState`] and sends [`RemoteCommand`] values.  Keeping the
 //! types in a tiny crate without database or GUI dependencies makes it possible
-//! to compile the phone client for Android and iOS.
+//! to compile the phone client for Android.
 
 use serde::{Deserialize, Serialize};
 

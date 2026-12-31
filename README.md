@@ -8,7 +8,7 @@ RustProjector — церковна програма проєкції для Wind
 | --- | --- |
 | `crates/rp-core` | GUI-independent core: data models, SQLite schema, themes, settings, schedules and the native JSON file formats. |
 | `crates/rp-remote-proto` | Wire protocol and command types shared by the desktop app and the phone remote. |
-| `crates/rp-remote` | Rust phone application (Android, with iOS build support) built with [`eframe`/`egui`](https://github.com/emilk/egui). |
+| `crates/rp-remote` | Rust phone application for Android built with [`eframe`/`egui`](https://github.com/emilk/egui). |
 | `crates/rustprojector` | Desktop application built with [`eframe`/`egui`](https://github.com/emilk/egui), styled for Windows 11. |
 
 ## Встановлення (Windows)
@@ -23,11 +23,11 @@ RustProjector — церковна програма проєкції для Wind
 
 - Під час кожного запуску програма перевіряє останній реліз на GitHub.
 - Коли доступна нова версія, унизу вікна з'являється смуга з кнопкою «Оновити». Оновлення також можна перевірити вручну: **Налаштування → Оновлення** (кнопка зі стрілкою у заголовку вікна).
-- Архів оновлення завантажується, перевіряється за SHA-256 із релізу, після чого програма перезапускається вже з новою версією.
+- Архів оновлення завантажується, а якщо в релізі є файл `.sha256` — перевіряється за ним; після цього програма перезапускається вже з новою версією.
 - Для встановлених версій оновлення не потребує прав адміністратора. Якщо програму запущено з теки, доступної лише для читання, буде запропоновано підвищення прав.
 - Під час оновлення з версії 0.2.x програма автоматично перейменовує виконуваний файл, ярлики та записи в реєстрі на RustProjector.
 
-> Інсталятор і програма наразі не підписані цифровим сертифікатом, тому Windows SmartScreen може показати попередження. Перевірити завантажений файл можна за допомогою файлу `.sha256` із релізу.
+> Інсталятор і програма наразі не підписані цифровим сертифікатом, тому Windows SmartScreen може показати попередження.
 
 ## Біблія
 
@@ -41,16 +41,14 @@ RustProjector має вбудований пульт для телефона. К
 
 ### Android
 
-1. Завантажте APK `RustProjectorRemote-v0.10.5-android.apk` з [останнього релізу](https://github.com/Latte-Night-Studio/RustProjector/releases/latest).
+1. Завантажте APK `RustProjectorRemote-v0.10.6-android.apk` з [останнього релізу](https://github.com/Latte-Night-Studio/RustProjector/releases/latest).
 2. Відкрийте файл на телефоні та дозвольте встановлення з цього джерела (Android попередить, що застосунок встановлюється не з Play Market).
 3. Відкрийте **RustProjector Remote**. Застосунок знайде комп'ютер автоматично; якщо його не видно, введіть адресу та порт вручну.
 4. Введіть шестизначний код доступу. Успішне підключення запам'ятовується, тому наступного разу достатньо відкрити застосунок.
 
 Вкладки застосунку: **Пульт** (назад/далі, перший/останній слайд, чорний екран, вікно проєктора, вибір слайда), **Пісні** (збірники та окремі куплети), **Слайди** (слайд-шоу) і **Біблія** (книги, розділи, вибір віршів або цілого розділу).
 
-### iPhone
-
-Код застосунку спільний із Android (`crates/rp-remote`), але готового підписаного IPA в релізі немає: для збірки потрібен macOS з Xcode та підпис Apple Developer. Інструкція та мінімальні файли проєкту лежать у [`ios/`](ios/README.md). Після збірки застосунок працює так само, як Android-версія.
+Застосунок сам перевіряє оновлення на GitHub, завантажує новий APK у приватну теку та відкриває системне встановлення. Для першого оновлення Android може попросити дозволити встановлення з цього джерела.
 
 > Пульт призначений лише для довіреної локальної мережі. З'єднання використовує HTTP без шифрування, а код доступу захищає від випадкових підключень, але не від прослуховування мережі. Не відкривайте порт пульта в інтернет і вимикайте пульт, коли він не потрібен.
 
@@ -66,9 +64,9 @@ RustProjector має вбудований пульт для телефона. К
 - **Schedule** — a mixed service order of songs, Bible passages, announcements, slideshows and media, saved as `.rpschedule`.
 - **Themes** — in **Settings → Themes**: separate settings for two display outputs, Bible/song/announcement/passive sections, `.rptheme` import and export. The built-in monochrome standard theme uses large white text without shadows and fills the whole slide.
 - **Projection** — a separate fullscreen-capable window on the selected monitor with keyboard control (`←`, `→`/`Space`, `B`, `Esc`).
-- **Phone remote** — a built-in LAN server and a Rust Android app for controlling slides, songs, slideshows and Bible passages from a phone. The same codebase builds for iOS with Xcode.
+- **Phone remote** — a built-in LAN server and a Rust Android app for controlling slides, songs, slideshows and Bible passages from a phone.
 - **Polished dialogs** — song, songbook, Bible and slideshow management uses in-app modal dialogs with explicit selection, confirmation and keyboard-free operation.
-- **Automatic updates** — GitHub Releases based, with SHA-256 verification and an in-app update banner.
+- **Automatic updates** — GitHub Releases based, with optional SHA-256 verification and an in-app update banner or Android installer.
 
 ## File formats
 
@@ -107,7 +105,7 @@ The application binary is written to `target/release/rustprojector.exe`.
 To build the installer, download [NSIS 3.11](https://nsis.sourceforge.io/Download) (portable zip is enough) and run:
 
 ```powershell
-.\installer\build-installer.ps1 -Version 0.10.5 -NsisDir C:\Tools\nsis-3.11
+.\installer\build-installer.ps1 -Version 0.10.6 -NsisDir C:\Tools\nsis-3.11
 ```
 
 The installer and its SHA-256 file are written to `dist\`. The script accepts `-SourceExe` and `-OutputDir` for custom builds.
@@ -161,8 +159,6 @@ cargo apk build -p rp-remote --release --lib
 The signed release APK is written to `target\release\apk\RustProjectorRemote.apk`.
 `--lib` selects the mobile library target; without it `cargo-apk` also tries
 to package the desktop `src/main.rs` binary. The `.signing\` directory is intentionally ignored by Git; back it up separately.
-
-The iOS static library target and Xcode setup are described in [`ios/README.md`](ios/README.md).
 
 ## Keyboard shortcuts (application)
 

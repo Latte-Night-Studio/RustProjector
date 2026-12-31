@@ -28,6 +28,8 @@ pub struct GeneralSettings {
     pub display_screen: i32,
     /// `-1` means "none".
     pub display_screen2: i32,
+    /// Whether the projector window opens fullscreen; toggled from the toolbar.
+    pub projector_fullscreen: bool,
     pub current_theme_id: i64,
     pub display_controls: DisplayControlsSettings,
 }
@@ -38,6 +40,7 @@ impl Default for GeneralSettings {
             display_is_on_top: false,
             display_screen: 0,
             display_screen2: -1,
+            projector_fullscreen: true,
             current_theme_id: 0,
             display_controls: DisplayControlsSettings::default(),
         }
@@ -240,6 +243,7 @@ fn parse_general(blob: &str) -> GeneralSettings {
             "currentThemeId" => out.current_theme_id = value.parse().unwrap_or_default(),
             "displayScreen" => out.display_screen = value.parse().unwrap_or_default(),
             "displayScreen2" => out.display_screen2 = value.parse().unwrap_or(-1),
+            "projectorFullscreen" => out.projector_fullscreen = parse_bool(&value),
             "dcIconSize" => out.display_controls.button_size = value.parse().unwrap_or(3),
             "dcAlignment" => {
                 let mut parts = value.split(',');
@@ -315,11 +319,12 @@ fn parse_pix(blob: &str) -> SlideShowSettings {
 
 fn general_to_string(g: &GeneralSettings) -> String {
     format!(
-        "displayIsOnTop = {}\ncurrentThemeId = {}\ndisplayScreen = {}\ndisplayScreen2 = {}\ndcIconSize = {}\ndcAlignment = {},{}\ndcOpacity = {}",
+        "displayIsOnTop = {}\ncurrentThemeId = {}\ndisplayScreen = {}\ndisplayScreen2 = {}\nprojectorFullscreen = {}\ndcIconSize = {}\ndcAlignment = {},{}\ndcOpacity = {}",
         g.display_is_on_top,
         g.current_theme_id,
         g.display_screen,
         g.display_screen2,
+        g.projector_fullscreen,
         g.display_controls.button_size,
         g.display_controls.alignment_v,
         g.display_controls.alignment_h,
@@ -430,6 +435,20 @@ mod tests {
         assert_eq!(parsed.operator_bible, "none");
         assert!(bible_to_string(&parsed, true).contains("primary = none"));
         assert!(!bible_to_string(&parsed, true).contains("немає"));
+    }
+
+    #[test]
+    fn projector_fullscreen_roundtrips_and_defaults_to_enabled() {
+        let mut general = GeneralSettings::default();
+        assert!(general.projector_fullscreen);
+        general.projector_fullscreen = false;
+        let blob = general_to_string(&general);
+        assert!(blob.contains("projectorFullscreen = false"));
+        assert!(!parse_general(&blob).projector_fullscreen);
+
+        // Old settings blobs have no such key and keep the previous default.
+        let legacy = "displayIsOnTop = false\ncurrentThemeId = 1\ndisplayScreen = 0";
+        assert!(parse_general(legacy).projector_fullscreen);
     }
 
     #[test]

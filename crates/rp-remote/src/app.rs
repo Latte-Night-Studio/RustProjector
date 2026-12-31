@@ -1,10 +1,11 @@
-//! Touch-first remote control UI shared by Android, iOS and the desktop
-//! preview build.
+//! Touch-first remote control UI shared by Android and the desktop preview
+//! build.
 
 use crate::client::{
     self, ClientEvent, ConnectionStatus, DiscoveredServer, RemoteClient, SavedConnection,
 };
 use crate::theme;
+use crate::updater::UpdateState;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Margin, RichText, Sense, Stroke, Ui, Vec2,
 };
@@ -83,6 +84,7 @@ struct PendingActions {
     project_song: Option<(i64, usize)>,
     project_slideshow: Option<i64>,
     command: Option<RemoteCommand>,
+    check_update: bool,
 }
 
 pub struct RemoteApp {
@@ -113,6 +115,7 @@ pub struct RemoteApp {
     last_inset_check: f64,
     last_screen_size: Vec2,
     inset_attempts: u32,
+    update: UpdateState,
 }
 
 impl RemoteApp {
@@ -148,8 +151,10 @@ impl RemoteApp {
             last_inset_check: f64::NEG_INFINITY,
             last_screen_size: Vec2::ZERO,
             inset_attempts: 0,
+            update: UpdateState::default(),
         };
         app.start_discovery(cc.egui_ctx.clone());
+        app.update.check_at_startup();
         if app.connection.is_complete() {
             let connection = app.connection.clone();
             app.begin_connect(
@@ -493,6 +498,188 @@ impl RemoteApp {
             self.view = View::Connect;
             self.selected_server = None;
         }
+        if actions.check_update {
+            self.update.check_now();
+        }
+    }
+
+    fn poll_update(&mut self) {
+        for notice in self.update.poll() {
+            self.show_toast(notice.text, notice.error);
+        }
+    }
+
+    fn update_banner(&mut self, ctx: &egui::Context) {
+        if !self.update.is_visible() {
+            return;
+        }
+        enum BannerAction {
+            None,
+            Check,
+            Download,
+            Install,
+            Dismiss,
+        }
+        let visuals = ctx.style().visuals.clone();
+        let info = self.update.info.clone();
+        let error = self.update.error.clone();
+        let ready = self.update.ready.is_some();
+        let checking = self.update.checking;
+        let downloading = self.update.downloading;
+        let installing = self.update.installing;
+        let can_install = self.update.can_install();
+        let left = (14.0 + self.safe_area.left).round().clamp(0.0, 100.0) as i8;
+        let right = (14.0 + self.safe_area.right).round().clamp(0.0, 100.0) as i8;
+        let mut action = BannerAction::None;
+        egui::TopBottomPanel::top("rp-remote-update")
+            .frame(
+                Frame::new()
+                    .fill(visuals.window_fill)
+                    .inner_margin(Margin {
+                        left,
+                        right,
+                        top: 8,
+                        bottom: 8,
+                    })
+                    .stroke(Stroke::new(1.0_f32, theme::card_stroke(&visuals))),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("ОНОВЛЕННЯ")
+                            .size(11.0)
+                            .strong()
+                            .color(theme::accent(&visuals)),
+                    );
+                    if !downloading && !installing {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("×").size(18.0).color(theme::muted(&visuals)),
+                                    )
+                                    .frame(false)
+                                    .min_size(Vec2::splat(32.0)),
+                                )
+                                .clicked()
+                            {
+                                action = BannerAction::Dismiss;
+                            }
+                        });
+                    }
+                });
+                if installing {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Підготовка встановлення…").size(14.0));
+                    });
+                } else if downloading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        let text = match &info {
+                            Some(info) => format!("Завантаження оновлення {}…", info.version),
+                            None => "Завантаження оновлення…".to_string(),
+                        };
+                        ui.label(RichText::new(text).size(14.0));
+                    });
+                } else if let Some(info) = &info {
+                    let title = if ready {
+                        format!("Оновлення {} завантажено", info.version)
+                    } else {
+                        format!("Доступне оновлення {}", info.version)
+                    };
+                    ui.label(RichText::new(title).size(14.0).strong());
+                    if checking {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                RichText::new("Перевірка оновлень…")
+                                    .size(12.0)
+                                    .color(theme::muted(&visuals)),
+                            );
+                        });
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ready {
+                            let enabled = can_install && !checking;
+                            if ui
+                                .add_enabled(
+                                    enabled,
+                                    egui::Button::new(
+                                        RichText::new("Встановити")
+                                            .size(15.0)
+                                            .color(theme::on_accent(&visuals)),
+                                    )
+                                    .min_size(Vec2::new(130.0, 42.0))
+                                    .fill(theme::accent(&visuals))
+                                    .corner_radius(CornerRadius::same(9)),
+                                )
+                                .clicked()
+                            {
+                                action = BannerAction::Install;
+                            }
+                        } else {
+                            let enabled = !checking;
+                            if ui
+                                .add_enabled(
+                                    enabled,
+                                    egui::Button::new(
+                                        RichText::new("Оновити")
+                                            .size(15.0)
+                                            .color(theme::on_accent(&visuals)),
+                                    )
+                                    .min_size(Vec2::new(130.0, 42.0))
+                                    .fill(theme::accent(&visuals))
+                                    .corner_radius(CornerRadius::same(9)),
+                                )
+                                .clicked()
+                            {
+                                action = BannerAction::Download;
+                            }
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("Пізніше").size(14.0))
+                                    .min_size(Vec2::new(100.0, 42.0)),
+                            )
+                            .clicked()
+                        {
+                            action = BannerAction::Dismiss;
+                        }
+                    });
+                } else if checking {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Перевірка оновлень…").size(14.0));
+                    });
+                } else if error.is_some() {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Перевірити ще раз").size(14.0))
+                                .min_size(Vec2::new(170.0, 40.0)),
+                        )
+                        .clicked()
+                    {
+                        action = BannerAction::Check;
+                    }
+                }
+                if let Some(error) = &error {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(error)
+                            .size(13.0)
+                            .color(theme::danger(&visuals)),
+                    );
+                }
+            });
+        match action {
+            BannerAction::None => {}
+            BannerAction::Check => self.update.check_now(),
+            BannerAction::Download => self.update.download(),
+            BannerAction::Install => self.update.install(),
+            BannerAction::Dismiss => self.update.dismissed = true,
+        }
     }
 
     fn open_chapter(&mut self, book: i32, chapter: i32) {
@@ -545,7 +732,7 @@ impl RemoteApp {
                             });
                         } else {
                             ui.label(
-                                RichText::new("Пульт для Android та iPhone")
+                                RichText::new("Пульт для Android")
                                     .size(12.0)
                                     .color(theme::muted(&visuals)),
                             );
@@ -1620,6 +1807,21 @@ impl RemoteApp {
                                 .size(11.0)
                                 .color(theme::muted(&visuals)),
                             );
+                            ui.add_space(2.0);
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Перевірити оновлення")
+                                            .size(12.0)
+                                            .color(theme::accent(&visuals)),
+                                    )
+                                    .frame(false)
+                                    .min_size(Vec2::new(150.0, 32.0)),
+                                )
+                                .clicked()
+                            {
+                                actions.check_update = true;
+                            }
                         });
                         ui.add_space(bottom + 8.0);
                     });
@@ -1713,7 +1915,9 @@ impl eframe::App for RemoteApp {
         }
         self.poll_events();
         self.poll_discovery();
+        self.poll_update();
         self.top_bar(ctx);
+        self.update_banner(ctx);
         if self.view == View::Main {
             self.bottom_nav(ctx);
         }
@@ -1725,6 +1929,9 @@ impl eframe::App for RemoteApp {
         self.toast_layer(ctx);
         if self.view == View::Connect || !self.status.is_connected() {
             ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        if self.update.needs_repaint() {
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
 }
